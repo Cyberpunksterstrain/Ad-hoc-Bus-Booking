@@ -1,6 +1,6 @@
 @AGENTS.md
 
-# Ad-hoc Bus Booking: project context (updated 17 Nov 2026)
+# Ad-hoc Bus Booking: project context (updated 4 Dec 2026)
 
 ## Goal
 
@@ -42,6 +42,38 @@ Become the number one ad-hoc bus provider in Singapore. Public booking website, 
 - WhatsApp: needs a new dedicated number (not already on WhatsApp) on the WhatsApp Business Platform; Meta verification takes days.
 - Workflow: work on branches, owner reviews Vercel preview before merging. Owner is non-technical: explain in plain words, step by step.
 
+## Driver system (decided 4 Dec 2026: build this before the booking flow)
+
+Problem: ad-hoc jobs get missed. The office forgets to send one, or the driver overlooks it, goes to the wrong place or reads the wrong date.
+
+What the owner told us:
+- About 60 drivers (all own employees) and 70 buses. 1 to 6 ad-hoc trips a day, plus regular daily runs that should go on the same board.
+- Office staff send each job the day before, as a separate WhatsApp to each driver. Today the job list is kept in a notebook or on a whiteboard.
+- All drivers use WhatsApp and read English and Chinese. Each driver mostly drives the same bus. Standby drivers are sometimes available.
+- Today's job message has: the date and weekday (English and Chinese), the time, number of passengers, one way or return, pickup and drop-off with postal codes, and the contact person on site with their phone number. Times are written loosely (for example "15.45pm").
+- Changes today: a phone call if urgent, otherwise a WhatsApp and then a follow-up call.
+- Rules: the driver confirms within 1 hour of getting the job. "Are you on the way?" goes out 60 min before pickup. The driver also taps "Passengers on board".
+- Alerts go by WhatsApp: to ops staff from 7am to 6pm, and to the owner outside those hours.
+- Some buses have GPS (provider not named yet).
+- The owner and office staff use the board, on both computer and phone. Keep trip counts per driver for pay.
+
+Plan:
+1. Dispatch board, replacing the notebook. It lists drivers, buses and jobs, and staff can paste in a job's text to fill it. A "Send on WhatsApp" button opens WhatsApp with the standard message filled in, so no Business API is needed. Staff mark a job confirmed when the driver replies, and jobs that are still unconfirmed stand out.
+2. Automatic WhatsApp, once the company number passes Meta verification. Drivers get buttons (Got it / Can't do, On my way / Running late / Problem, Passengers on board). Reminders go out automatically, a changed job must be confirmed again, and alerts go to the right person for the time of day.
+3. GPS check for buses that have trackers: is the bus near the pickup before the pickup time?
+4. Regular runs on the same board, plus monthly trip counts per driver for pay.
+
+Standard job message:
+- The date in full with the weekday in English and Chinese (星期).
+- Time in 12-hour format only.
+- A Google Maps link for both pickup and drop-off, built from the postal code.
+- A changed job is marked CHANGED, shows old → new, and must be confirmed again.
+
+Costs:
+- WhatsApp utility messages cost about S$0.02 each in Singapore. Check Meta's rate card, because the pricing changed on 1 Oct 2026.
+- Driver replies are free.
+- At today's volume that's roughly S$10 to S$25 a month.
+
 ## Build plan
 
 1. Rules and brand: real rates, deposit/cancellation policy, name, logo, domain
@@ -58,7 +90,8 @@ Become the number one ad-hoc bus provider in Singapore. Public booking website, 
 - Real rates, surcharges, deposit and cancellation policy
 - Company name, logo, domain
 - Whether to do Malaysia cross-border trips (adds passport details and border pricing)
-- Stripe business verification and new WhatsApp number + Meta verification (both have waiting periods)
+- Stripe business verification and new WhatsApp number + Meta verification (both have waiting periods). The WhatsApp number is now URGENT: the driver system's automatic messages depend on it (not started as of 4 Dec 2026)
+- Name of the GPS tracker company (for the driver system's GPS check)
 
 ## Before launch
 
@@ -67,6 +100,18 @@ Become the number one ad-hoc bus provider in Singapore. Public booking website, 
 
 ## Next step
 
-The homepage design pass is done and pushed to PR #1. Next: the owner reviews the Vercel preview (desktop and phone), then the booking flow (build plan step 3).
+The homepage design pass is done and pushed to PR #1 (owner still to review). On 4 Dec 2026 the owner chose to build the driver system first (see "Driver system" above).
+
+Dispatch board (driver system step 1) is built on branch `feat/dispatch-board`, which sits on top of `feat/homepage-quote`:
+- Pages are under `/dispatch`: the board, `/dispatch/drivers` and `/dispatch/login`. They use their own root layout, `src/app/(ops)/layout.tsx`, with styles in `public/ops/ops.css`. The public site moved into the `src/app/(site)/` route group.
+- The logic lives in `src/lib/dispatch/logic.ts` and has no imports, so it can be tested with `node file.mts`. It covers the message builder, paste-to-fill parser, red/amber/green rules and clash check. Data goes through `src/lib/dispatch/data.ts`: Supabase when env keys exist, otherwise a browser-only demo mode.
+- The database is `supabase/migrations/20261204_dispatch_board.sql` (staff, drivers, jobs, staff-only RLS via `is_staff()`). It is NOT yet run on the Supabase project. Staff logins are Supabase Auth email + password, and the email must also be in `staff`.
+- Still to do before the owner can use it on Vercel: run the SQL, add staff rows and logins (ideally turn off public sign-ups in Supabase Auth), then check the preview at /dispatch.
+
+WhatsApp setup (4 Dec 2026):
+- Number +65 9757 8588 is Connected in WhatsApp Manager, display name "Goh Transport Services Co Pte Ltd".
+- A payment card is added.
+- Business verification is In review.
+- Still to do: Cloud API app and registration (step 2 of the driver system).
 
 Tracker (owner ticks progress here): https://claude.ai/artifact/JHNM4anXuHg7mSUkCXYFvj
