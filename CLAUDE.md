@@ -105,8 +105,8 @@ The homepage design pass is done and pushed to PR #1 (owner still to review). On
 Dispatch board (driver system step 1) is built on branch `feat/dispatch-board`, which sits on top of `feat/homepage-quote`:
 - Pages are under `/dispatch`: the board, `/dispatch/drivers` and `/dispatch/login`. They use their own root layout, `src/app/(ops)/layout.tsx`, with styles in `public/ops/ops.css`. The public site moved into the `src/app/(site)/` route group.
 - The logic lives in `src/lib/dispatch/logic.ts` and has no imports, so it can be tested with `node file.mts`. It covers the message builder, paste-to-fill parser, red/amber/green rules and clash check. Data goes through `src/lib/dispatch/data.ts`: Supabase when env keys exist, otherwise a browser-only demo mode.
-- The database is `supabase/migrations/20261204_dispatch_board.sql` (staff, drivers, jobs, staff-only RLS via `is_staff()`). It is NOT yet run on the Supabase project. Staff logins are Supabase Auth email + password, and the email must also be in `staff`.
-- Still to do before the owner can use it on Vercel: run the SQL, add staff rows and logins (ideally turn off public sign-ups in Supabase Auth), then check the preview at /dispatch.
+- The database is `supabase/migrations/20261204_dispatch_board.sql` (staff, drivers, jobs, staff-only RLS via `is_staff()`). It was run on the Supabase project on 4 Dec 2026, and the owner has a staff row and login. Staff logins are Supabase Auth email + password, and the email must also be in `staff`.
+- The owner signed in on the preview on 4 Dec 2026 and it works against the real database. Still to do: turn off public sign-ups in Supabase Auth, add office staff (staff row + Auth user each), load drivers, try a real job, then merge.
 
 WhatsApp setup (4 Dec 2026):
 - Number +65 9757 8588 is Connected in WhatsApp Manager, display name "Goh Transport Services Co Pte Ltd".

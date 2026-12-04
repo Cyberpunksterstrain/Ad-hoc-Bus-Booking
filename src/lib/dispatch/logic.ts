@@ -174,7 +174,8 @@ export function mapsLink(postal: string | null, address: string | null, name: st
 }
 
 export function whatsappLink(phone: string, text: string): string {
-  return `https://wa.me/${waNumber(phone)}?text=${encodeURIComponent(text)}`;
+  // api.whatsapp.com directly: the wa.me short link breaks emoji when it redirects.
+  return `https://api.whatsapp.com/send?phone=${waNumber(phone)}&text=${encodeURIComponent(text)}`;
 }
 
 // ---------- The job message ----------
@@ -186,33 +187,41 @@ export function tripLabel(t: TripType): string {
 }
 
 function place(name: string | null, address: string | null, postal: string | null): string {
-  const main = [name, address].filter(Boolean).join(", ");
+  // Drop "Singapore 738547" typed into the address, so the postal code shows once.
+  const addr = (address || "")
+    .split(postal || "\u0000")
+    .join("")
+    .replace(/\(\s*\)/g, "")
+    .replace(/[,\s]*\b(?:singapore|sg|s)\s*$/i, "")
+    .replace(/[,\s]+$/, "")
+    .trim();
+  const main = [name, addr].filter(Boolean).join(", ");
   return postal ? `${main} (${postal})` : main;
 }
 
 function jobLines(job: JobDetails, now: Date): string[] {
   const rel = relativeDay(job.job_date, now);
   const lines: string[] = [];
-  lines.push(`📅 *${formatDate(job.job_date)}* (${weekdayZh(job.job_date)})${rel ? ` *${rel.toUpperCase()}*` : ""}`);
-  lines.push(`🕒 Pickup *${formatTime(job.pickup_time)}*`);
-  if (job.trip_type === "return" && job.return_time) lines.push(`🔁 Return pickup *${formatTime(job.return_time)}*`);
-  if (job.trip_type === "charter" && job.return_time) lines.push(`🔚 Charter ends *${formatTime(job.return_time)}*`);
+  lines.push(`Date: *${formatDate(job.job_date)}* (${weekdayZh(job.job_date)})${rel ? ` *${rel.toUpperCase()}*` : ""}`);
+  lines.push(`Pickup time: *${formatTime(job.pickup_time)}*`);
+  if (job.trip_type === "return" && job.return_time) lines.push(`Return pickup: *${formatTime(job.return_time)}*`);
+  if (job.trip_type === "charter" && job.return_time) lines.push(`Charter ends: *${formatTime(job.return_time)}*`);
   const paxBits = [job.pax ? `${job.pax} pax` : "", tripLabel(job.trip_type)].filter(Boolean).join(" · ");
-  lines.push(`👥 ${paxBits}`);
-  if (job.customer) lines.push(`🏷️ ${job.customer}`);
+  lines.push(`Passengers: ${paxBits}`);
+  if (job.customer) lines.push(`Customer: ${job.customer}`);
   lines.push("");
-  lines.push(`📍 *Pickup:* ${place(job.pickup_name, job.pickup_address, job.pickup_postal)}`);
+  lines.push(`*PICKUP:* ${place(job.pickup_name, job.pickup_address, job.pickup_postal)}`);
   lines.push(mapsLink(job.pickup_postal, job.pickup_address, job.pickup_name));
   if (job.dropoff_name || job.dropoff_address || job.dropoff_postal) {
-    lines.push(`🏁 *Drop-off:* ${place(job.dropoff_name, job.dropoff_address, job.dropoff_postal)}`);
+    lines.push(`*DROP-OFF:* ${place(job.dropoff_name, job.dropoff_address, job.dropoff_postal)}`);
     lines.push(mapsLink(job.dropoff_postal, job.dropoff_address, job.dropoff_name));
   }
   lines.push("");
   if (job.contact_name || job.contact_phone) {
-    lines.push(`👤 Contact: ${[job.contact_name, prettyPhone(job.contact_phone)].filter(Boolean).join(", ")}`);
+    lines.push(`Contact on site: ${[job.contact_name, prettyPhone(job.contact_phone)].filter(Boolean).join(", ")}`);
   }
-  if (job.bus) lines.push(`🚌 Bus: ${job.bus}`);
-  if (job.notes) lines.push(`📝 ${job.notes}`);
+  if (job.bus) lines.push(`Bus: ${job.bus}`);
+  if (job.notes) lines.push(`Notes: ${job.notes}`);
   return lines;
 }
 
@@ -265,7 +274,7 @@ export function buildJobMessage(job: Job, driver: Driver | undefined, now: Date 
   const changes = job.sent_snapshot && job.sent_snapshot.driver_id === job.driver_id ? changeLines(job, job.sent_snapshot) : [];
   const head = changes.length
     ? [`⚠️ *JOB CHANGED* ⚠️`, `Hi ${first}, this job has changed:`, ...changes, "", "Updated job:"]
-    : [`🚌 *NEW JOB*`, `Hi ${first}, here is your job:`];
+    : [`✅ *NEW JOB*`, `Hi ${first}, here is your job:`];
   return [...head, "", ...jobLines(job, now), "", "Please reply *OK* to confirm you got this job."].join("\n");
 }
 
@@ -277,8 +286,8 @@ export function buildOffMessage(item: NotifyItem, driver: Driver | undefined, no
     `❌ *JOB OFF* ❌`,
     `Hi ${first}, please *do NOT go* for this job. ${why}:`,
     "",
-    `📅 ${formatDate(s.job_date)} (${weekdayZh(s.job_date)})${relativeDay(s.job_date, now) ? ` ${relativeDay(s.job_date, now).toUpperCase()}` : ""}`,
-    `🕒 ${formatTime(s.pickup_time)}, ${place(s.pickup_name, s.pickup_address, s.pickup_postal)}`,
+    `Date: ${formatDate(s.job_date)} (${weekdayZh(s.job_date)})${relativeDay(s.job_date, now) ? ` ${relativeDay(s.job_date, now).toUpperCase()}` : ""}`,
+    `Time: ${formatTime(s.pickup_time)}, ${place(s.pickup_name, s.pickup_address, s.pickup_postal)}`,
     "",
     "Please reply *OK* so we know you got this.",
   ].join("\n");
