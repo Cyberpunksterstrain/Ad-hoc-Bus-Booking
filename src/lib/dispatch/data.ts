@@ -6,7 +6,7 @@
 import { createClient } from "@/lib/supabase/client";
 import { addDays, sgToday, type Driver, type Job } from "./logic";
 
-export const isDemo = !process.env.NEXT_PUBLIC_SUPABASE_URL;
+export const isDemo = !process.env.SUPABASE_BROWSER_URL || !process.env.SUPABASE_BROWSER_KEY;
 
 type Client = ReturnType<typeof createClient>;
 let client: Client | null = null;

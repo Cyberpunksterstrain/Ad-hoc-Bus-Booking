@@ -1,10 +1,7 @@
 import { createBrowserClient } from "@supabase/ssr";
 
-// Browser-side Supabase client. Keys come from Vercel's environment
-// variables, set automatically by the Supabase integration.
+// Browser-side Supabase client. The URL and public key are copied into the bundle by
+// next.config.ts from the variables Vercel's Supabase integration sets.
 export function createClient() {
-  return createBrowserClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    (process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)!,
-  );
+  return createBrowserClient(process.env.SUPABASE_BROWSER_URL!, process.env.SUPABASE_BROWSER_KEY!);
 }
