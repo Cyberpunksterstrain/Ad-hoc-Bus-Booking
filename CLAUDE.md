@@ -1,6 +1,6 @@
 @AGENTS.md
 
-# Ad-hoc Bus Booking: project context (updated 4 Dec 2026)
+# Ad-hoc Bus Booking: project context (updated 7 Dec 2026)
 
 ## Goal
 
@@ -113,5 +113,14 @@ WhatsApp setup (4 Dec 2026):
 - A payment card is added.
 - Business verification is In review.
 - Still to do: Cloud API app and registration (step 2 of the driver system).
+
+Fixed routes and map (built 7 Dec 2026, same branch):
+- Owner asked for every driver's fixed route to be entered, then shown as bus labels on a Singapore map as the main command centre. Hover a bus: the driver's trips that day. Click: details.
+- Owner's answers: stops vary by route; days differ per route; holidays depend on the customer (so each route has its own "no service" dates); drivers confirm a route only when it changes; between trips a bus shows at its last drop-off; buses go home with drivers, so idle buses show at their "parks at" postal code; one colour for all buses; drop-off times are estimated; used on an office big screen, computer and phone; the bus list is in Excel.
+- Pages: `/dispatch/routes` (RouteEditor, paste-to-fill), `/dispatch/buses` (paste from Excel: plate, seats, parks-at postal), `/dispatch/map` (Leaflet + OneMap tiles, time slider, "Pin on map" for places that can't be found, Big screen button). The board shows a banner when routes need action, and the job editor warns when the driver also has a fixed route that day.
+- Positions are PLANNED from trips, not GPS. Drive time estimate: straight line × 1.35 at 38 km/h + 5 min (`driveMinutes` in logic.ts).
+- Place lookup: `src/app/api/geocode/route.ts` (staff sign-in checked). Uses OneMap if Vercel env vars ONEMAP_EMAIL / ONEMAP_PASSWORD are set (free OneMap account), otherwise OpenStreetMap (misses some postal codes). Results are cached in the `places` table; manual pins are saved there too.
+- Leaflet map: React must never set className on the box Leaflet draws into (it wipes Leaflet's classes), see `BusMap.tsx`.
+- Database: `supabase/migrations/20261207_routes_buses_map.sql` (buses, routes, places). NOT yet run on Supabase as of 7 Dec 2026.
 
 Tracker (owner ticks progress here): https://claude.ai/artifact/JHNM4anXuHg7mSUkCXYFvj

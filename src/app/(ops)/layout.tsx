@@ -24,6 +24,7 @@ export default function OpsLayout({ children }: { children: React.ReactNode }) {
           rel="stylesheet"
           href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700&family=Red+Hat+Text:wght@400;500;600&display=swap"
         />
+        <link rel="stylesheet" href="/ops/leaflet.css" />
         <link rel="stylesheet" href="/ops/ops.css" />
       </head>
       <body className="ops">{children}</body>

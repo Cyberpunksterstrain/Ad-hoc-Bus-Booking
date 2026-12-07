@@ -8,7 +8,7 @@ import { getSession, isDemo, isStaff, signOut, type Session } from "@/lib/dispat
 type Gate = { state: "checking" } | { state: "not-staff"; email: string } | { state: "ok"; session: Session };
 
 // Wraps every staff page: checks sign-in and the staff list, then shows the top bar.
-export default function Shell({ children }: { children: React.ReactNode }) {
+export default function Shell({ children, full = false }: { children: React.ReactNode; full?: boolean }) {
   const router = useRouter();
   const path = usePathname();
   const [gate, setGate] = useState<Gate>({ state: "checking" });
@@ -55,7 +55,10 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
   const links = [
     { href: "/dispatch", label: "Board" },
+    { href: "/dispatch/map", label: "Map" },
+    { href: "/dispatch/routes", label: "Routes" },
     { href: "/dispatch/drivers", label: "Drivers" },
+    { href: "/dispatch/buses", label: "Buses" },
   ];
 
   return (
@@ -78,7 +81,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           )}
         </span>
       </header>
-      <main className="wrap">
+      <main className={full ? "wrap full" : "wrap"}>
         {isDemo && (
           <p className="banner demo">
             Demo mode: this computer isn&apos;t connected to the database, so everything you enter stays in this browser

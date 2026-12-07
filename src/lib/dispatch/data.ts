@@ -4,7 +4,7 @@
 // On a computer without Supabase keys it falls back to a demo that keeps data in this browser only.
 
 import { createClient } from "@/lib/supabase/client";
-import { addDays, sgToday, type Driver, type Job } from "./logic";
+import { addDays, sgToday, type Bus, type Driver, type Job, type LatLng, type Route } from "./logic";
 
 export const isDemo = !process.env.SUPABASE_BROWSER_URL || !process.env.SUPABASE_BROWSER_KEY;
 
@@ -202,4 +202,172 @@ export async function deleteJob(id: string): Promise<void> {
   }
   const { error } = await db().from("jobs").delete().eq("id", id);
   if (error) throw new Error(error.message);
+}
+
+// ---------- Buses ----------
+
+const DEMO_BUSES = "dispatch-demo-buses";
+const DEMO_ROUTES = "dispatch-demo-routes";
+const DEMO_PLACES = "dispatch-demo-places";
+
+function seedBuses(): Bus[] {
+  return [
+    { id: "demo-b1", plate: "PC1234A", seats: 45, parks_postal: "640123", notes: null, active: true },
+    { id: "demo-b2", plate: "PC5678B", seats: 40, parks_postal: "520123", notes: null, active: true },
+    { id: "demo-b3", plate: "PD2468C", seats: 23, parks_postal: "560123", notes: null, active: true },
+  ];
+}
+
+export async function listBuses(): Promise<Bus[]> {
+  if (isDemo) return demoRead(DEMO_BUSES, seedBuses).sort((a, b) => a.plate.localeCompare(b.plate));
+  const { data, error } = await db().from("buses").select("*").order("plate");
+  if (error) throw new Error(error.message);
+  return data as Bus[];
+}
+
+export async function saveBus(b: Omit<Bus, "id"> & { id?: string }): Promise<Bus> {
+  const row = { ...b, plate: b.plate.replace(/\s+/g, "").toUpperCase() };
+  if (isDemo) {
+    const all = demoRead(DEMO_BUSES, seedBuses);
+    const saved = { ...row, id: b.id ?? `demo-${crypto.randomUUID()}` } as Bus;
+    demoWrite(DEMO_BUSES, [...all.filter((x) => x.id !== saved.id), saved]);
+    return saved;
+  }
+  const { data, error } = await db().from("buses").upsert(row).select().single();
+  if (error) throw new Error(/duplicate|unique/i.test(error.message) ? `Bus ${row.plate} is already on the list.` : error.message);
+  return data as Bus;
+}
+
+export async function addBuses(list: Omit<Bus, "id">[]): Promise<void> {
+  if (!list.length) return;
+  const rows = list.map((b) => ({ ...b, plate: b.plate.replace(/\s+/g, "").toUpperCase() }));
+  if (isDemo) {
+    const all = demoRead(DEMO_BUSES, seedBuses);
+    demoWrite(DEMO_BUSES, [...all, ...rows.map((b) => ({ ...b, id: `demo-${crypto.randomUUID()}` }))]);
+    return;
+  }
+  const { error } = await db().from("buses").insert(rows);
+  if (error) throw new Error(error.message);
+}
+
+// ---------- Fixed routes ----------
+
+function seedRoutes(): Route[] {
+  return [
+    {
+      id: "demo-r1",
+      name: "Sample factory staff run",
+      customer: "Sample factory",
+      driver_id: "demo-d2",
+      bus: "PC5678B",
+      days: [1, 2, 3, 4, 5],
+      legs: [
+        {
+          time: "06:45",
+          stops: [
+            { name: "Jurong East MRT", address: null, postal: "609690" },
+            { name: "Sample factory", address: null, postal: "649075" },
+          ],
+        },
+        {
+          time: "17:30",
+          stops: [
+            { name: "Sample factory", address: null, postal: "649075" },
+            { name: "Jurong East MRT", address: null, postal: "609690" },
+          ],
+        },
+      ],
+      off_dates: [],
+      starts_on: null,
+      ends_on: null,
+      notes: null,
+      active: true,
+      sent_at: null,
+      sent_snapshot: null,
+      confirmed_at: null,
+      notify_queue: [],
+    },
+  ];
+}
+
+function normalizeRoute(row: Record<string, unknown>): Route {
+  const r = row as unknown as Route;
+  return {
+    ...r,
+    days: Array.isArray(r.days) ? r.days : [],
+    legs: (Array.isArray(r.legs) ? r.legs : []).map((l) => ({ ...l, time: (l.time || "").slice(0, 5) })),
+    off_dates: Array.isArray(r.off_dates) ? r.off_dates : [],
+    notify_queue: Array.isArray(r.notify_queue) ? r.notify_queue : [],
+  };
+}
+
+export async function listRoutes(): Promise<Route[]> {
+  if (isDemo) return demoRead(DEMO_ROUTES, seedRoutes).map((r) => normalizeRoute(r as unknown as Record<string, unknown>));
+  const { data, error } = await db().from("routes").select("*").order("name");
+  if (error) throw new Error(error.message);
+  return (data as Record<string, unknown>[]).map(normalizeRoute);
+}
+
+export type RouteInput = Omit<Route, "id"> & { id?: string };
+
+export async function saveRoute(r: RouteInput): Promise<Route> {
+  const row = { ...r, updated_at: new Date().toISOString() };
+  if (isDemo) {
+    const all = demoRead(DEMO_ROUTES, seedRoutes);
+    const saved = { ...row, id: r.id ?? `demo-${crypto.randomUUID()}` } as Route;
+    demoWrite(DEMO_ROUTES, [...all.filter((x) => x.id !== saved.id), saved]);
+    return saved;
+  }
+  const { data, error } = await db().from("routes").upsert(row).select().single();
+  if (error) throw new Error(error.message);
+  return normalizeRoute(data as Record<string, unknown>);
+}
+
+export async function deleteRoute(id: string): Promise<void> {
+  if (isDemo) {
+    demoWrite(DEMO_ROUTES, demoRead(DEMO_ROUTES, seedRoutes).filter((r) => r.id !== id));
+    return;
+  }
+  const { error } = await db().from("routes").delete().eq("id", id);
+  if (error) throw new Error(error.message);
+}
+
+// ---------- Map places ----------
+
+export type Place = LatLng & { key: string; label: string | null; source: string | null };
+
+export async function listPlaces(): Promise<Place[]> {
+  if (isDemo) return demoRead<Place[]>(DEMO_PLACES, () => []);
+  const { data, error } = await db().from("places").select("key, lat, lng, label, source");
+  if (error) throw new Error(error.message);
+  return data as Place[];
+}
+
+export async function savePlace(p: Place): Promise<void> {
+  if (isDemo) {
+    const all = demoRead<Place[]>(DEMO_PLACES, () => []);
+    demoWrite(DEMO_PLACES, [...all.filter((x) => x.key !== p.key), p]);
+    return;
+  }
+  const { error } = await db().from("places").upsert({ ...p, updated_at: new Date().toISOString() });
+  if (error) throw new Error(error.message);
+}
+
+/** Asks our server to find a place on the map. Returns null when it can't be found. */
+export async function lookupPlace(key: string, postal: string | null, text: string | null): Promise<Place | null> {
+  const headers: Record<string, string> = {};
+  if (!isDemo) {
+    const { data } = await db().auth.getSession();
+    if (data.session) headers.Authorization = `Bearer ${data.session.access_token}`;
+  }
+  const qs = new URLSearchParams();
+  if (postal) qs.set("postal", postal);
+  if (text) qs.set("q", text);
+  const res = await fetch(`/api/geocode?${qs}`, { headers });
+  if (!res.ok) return null;
+  const found = (await res.json()) as { lat: number; lng: number; label: string; source: string } | null;
+  if (!found) return null;
+  const place: Place = { key, ...found };
+  await savePlace(place);
+  return place;
 }

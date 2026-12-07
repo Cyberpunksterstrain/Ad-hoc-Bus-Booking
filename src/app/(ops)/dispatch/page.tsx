@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Shell from "@/components/dispatch/Shell";
 import JobEditor from "@/components/dispatch/JobEditor";
@@ -11,7 +12,7 @@ import {
   offMessage,
   openWhatsApp,
 } from "@/components/dispatch/actions";
-import { listDrivers, listJobs, saveJob } from "@/lib/dispatch/data";
+import { listDrivers, listJobs, listRoutes, saveJob } from "@/lib/dispatch/data";
 import {
   addDays,
   changedFields,
@@ -21,11 +22,13 @@ import {
   jobState,
   prettyPhone,
   relativeDay,
+  routeState,
   sgToday,
   tripLabel,
   waNumber,
   type Driver,
   type Job,
+  type Route,
   type Tone,
 } from "@/lib/dispatch/logic";
 
@@ -44,6 +47,7 @@ function Board() {
   const [day, setDay] = useState(today);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [routes, setRoutes] = useState<Route[]>([]);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState<Job | "new" | null>(null);
@@ -54,9 +58,10 @@ function Board() {
 
   const load = useCallback(async () => {
     try {
-      const [j, d] = await Promise.all([listJobs(from, to), listDrivers()]);
+      const [j, d, r] = await Promise.all([listJobs(from, to), listDrivers(), listRoutes().catch(() => [] as Route[])]);
       setJobs(j);
       setDrivers(d);
+      setRoutes(r);
       setError("");
     } catch (e) {
       setError(`Couldn't load the board: ${(e as Error).message}`);
@@ -95,6 +100,7 @@ function Board() {
     .filter((j) => j.job_date !== day && j.job_date >= today && jobState(j, now).tone === "red")
     .sort((a, b) => (a.job_date + a.pickup_time).localeCompare(b.job_date + b.pickup_time));
 
+  const routesRed = routes.filter((r) => (r.active || r.notify_queue.length) && routeState(r, now).tone === "red").length;
   const tally = (tone: Tone) => dayJobs.filter((j) => jobState(j, now).tone === tone).length;
   const rel = relativeDay(day);
 
@@ -119,6 +125,13 @@ function Board() {
       {error && (
         <p className="banner error" role="alert">
           {error}
+        </p>
+      )}
+
+      {routesRed > 0 && (
+        <p className="banner error">
+          {routesRed} fixed route{routesRed === 1 ? " needs" : "s need"} action (not sent, changed or no reply).{" "}
+          <Link href="/dispatch/routes">Open fixed routes</Link>
         </p>
       )}
 
@@ -171,6 +184,7 @@ function Board() {
           date={day}
           drivers={drivers}
           allJobs={jobs}
+          routes={routes}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);

@@ -128,3 +128,82 @@ table.list input { border: 1px solid #cfccc2; border-radius: 6px; padding: 6px 8
   .top { flex-wrap: wrap; }
   .panel { padding: 12px 14px 40px; }
 }
+
+/* ---------- Fixed routes ---------- */
+.daypick { display: flex; gap: 4px; flex-wrap: wrap; }
+.daypick button { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 6px 14px; cursor: pointer; min-width: 56px; }
+.daypick button[aria-pressed="true"] { background: var(--green); color: #fff; border-color: var(--green); }
+.stop-row { display: grid; grid-template-columns: 80px 1fr 120px 1fr auto; gap: 8px; align-items: end; margin-top: 8px; }
+.stop-label { font-weight: 600; font-size: 0.9rem; padding-bottom: 10px; }
+.chips { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.chips li { background: var(--grey-bg); border-radius: 999px; padding: 3px 4px 3px 12px; font-size: 0.9rem; display: flex; align-items: center; gap: 4px; }
+.chips button { border: 0; background: none; cursor: pointer; font-size: 1.1rem; line-height: 1; padding: 2px 6px; border-radius: 999px; }
+.chips button:hover { background: var(--line); }
+.leg-time { display: inline-block; min-width: 64px; font-weight: 600; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.88rem; }
+@media (max-width: 700px) {
+  .stop-row { grid-template-columns: 1fr 1fr; }
+  .stop-label { grid-column: 1 / -1; padding: 0; }
+}
+
+/* ---------- Map ---------- */
+body.ops:has(.wrap.full) { display: flex; flex-direction: column; height: 100dvh; }
+.wrap.full { max-width: none; padding: 0; margin: 0; width: 100%; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.wrap.full > .banner { margin: 8px 12px; }
+.mapview { display: grid; grid-template-columns: 360px 1fr; flex: 1; min-height: 0; }
+.mapside { overflow-y: auto; background: var(--paper); border-right: 1px solid var(--line); padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.mapside h2 { font-size: 1rem; }
+.mapside .clock { font-family: "Red Hat Display", sans-serif; font-size: 2rem; font-weight: 700; line-height: 1; }
+.mapside .note { font-size: 0.82rem; color: var(--muted); margin: 0; }
+.mapside input[type="range"] { width: 100%; accent-color: var(--green); }
+.mapside input[type="search"] { width: 100%; border: 1px solid #cfccc2; border-radius: 8px; padding: 8px 10px; font-size: 16px; }
+.mapmain { position: relative; min-height: 300px; }
+.busmap { position: absolute; inset: 0; isolation: isolate; background: #dfe6e9; }
+.busmap.pinning, .busmap.pinning .leaflet-interactive { cursor: crosshair; }
+.maptools { position: absolute; top: 10px; right: 10px; z-index: 1000; display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.maptools .btn { box-shadow: 0 1px 4px rgba(0,0,0,.18); }
+.pinbar { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); z-index: 1000; background: var(--ink); color: #fff; border-radius: 999px; padding: 8px 8px 8px 16px; display: flex; gap: 10px; align-items: center; box-shadow: 0 2px 8px rgba(0,0,0,.25); max-width: calc(100% - 20px); }
+
+.buslist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.buslist button { width: 100%; text-align: left; border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 8px 10px; cursor: pointer; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
+.buslist button:hover { border-color: var(--green); }
+.buslist button[aria-pressed="true"] { border-color: var(--green); background: var(--green-bg); }
+.buslist .plate { font-weight: 700; font-family: "Red Hat Display", sans-serif; }
+.buslist .who { color: var(--muted); font-size: 0.88rem; text-align: right; }
+.buslist .state { grid-column: 1 / -1; font-size: 0.85rem; color: var(--muted); }
+.buslist .idle .plate { color: var(--muted); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--green); margin-right: 6px; vertical-align: middle; }
+.dot.idle { background: #b9b6ab; }
+
+.busdetail { border: 1px solid var(--green); border-radius: var(--radius); padding: 12px; background: var(--green-bg); }
+.busdetail .head { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+.busdetail h2 { font-size: 1.3rem; }
+.trip { background: var(--paper); border-radius: 8px; padding: 8px 10px; margin-top: 8px; border-left: 4px solid var(--line); font-size: 0.92rem; }
+.trip.red { border-left-color: var(--red); }
+.trip.amber { border-left-color: #d48b00; }
+.trip.green { border-left-color: var(--green); }
+.trip.now { outline: 2px solid var(--green); }
+.trip ol { margin: 4px 0 0; padding-left: 18px; }
+.trip .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.missing li { margin-bottom: 6px; }
+
+/* Bus labels on the map */
+.busmark-anchor { background: none; border: 0; }
+.busmark { position: absolute; transform: translate(-50%, -100%); display: flex; align-items: center; gap: 4px; white-space: nowrap; background: var(--green); color: #fff; border-radius: 6px; padding: 3px 7px 3px 5px; font: 700 12px/1.2 "Red Hat Text", system-ui, sans-serif; box-shadow: 0 1px 4px rgba(0,0,0,.35); border: 2px solid #fff; cursor: pointer; }
+.busmark::after { content: ""; position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%); border: 5px solid transparent; border-top-color: var(--green); border-bottom: 0; }
+.busmark svg { width: 14px; height: 14px; fill: currentColor; flex: none; }
+.busmark.idle { opacity: 0.6; }
+.busmark.moving { box-shadow: 0 0 0 3px rgba(15,110,86,.3), 0 1px 4px rgba(0,0,0,.35); }
+.busmark.selected { background: var(--ink); transform: translate(-50%, -100%) scale(1.15); z-index: 1; }
+.busmark.selected::after { border-top-color: var(--ink); }
+.bustip { font: 13px/1.4 "Red Hat Text", system-ui, sans-serif; padding: 8px 10px; border-radius: 8px; width: max-content; max-width: 320px; white-space: normal; }
+.bustip b { font-family: "Red Hat Display", sans-serif; }
+.bustip ul { margin: 4px 0 0; padding-left: 16px; }
+.bustip .muted { color: var(--muted); }
+
+@media (max-width: 800px) {
+  body.ops:has(.wrap.full) { height: auto; display: block; }
+  .mapview { grid-template-columns: 1fr; grid-template-rows: 58dvh auto; }
+  .mapmain { order: -1; }
+  .mapside { border-right: 0; border-top: 1px solid var(--line); overflow: visible; }
+}

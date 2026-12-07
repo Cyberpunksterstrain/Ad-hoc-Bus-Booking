@@ -422,33 +422,7 @@ export function parseJobText(text: string, now: Date = new Date()): ParseResult 
     found.push("date");
   }
 
-  // Times: "15.45pm", "3.45pm", "3:45 pm", "0730hrs", "1545H"
-  const times: string[] = [];
-  const timeRe = /\b(\d{1,2})[.:](\d{2})\s*(am|pm)?\b|\b(\d{3,4})\s*(?:hrs?|h)\b|\b(\d{1,2})\s*(am|pm)\b/gi;
-  for (const m of all.matchAll(timeRe)) {
-    let h: number;
-    let min: number;
-    let ampm: string | undefined;
-    if (m[1] !== undefined) {
-      h = Number(m[1]);
-      min = Number(m[2]);
-      ampm = m[3];
-    } else if (m[4] !== undefined) {
-      const v = m[4].padStart(4, "0");
-      h = Number(v.slice(0, 2));
-      min = Number(v.slice(2));
-    } else {
-      h = Number(m[5]);
-      min = 0;
-      ampm = m[6];
-    }
-    if (ampm && h <= 12) {
-      if (ampm.toLowerCase() === "pm" && h < 12) h += 12;
-      if (ampm.toLowerCase() === "am" && h === 12) h = 0;
-    }
-    if (h > 23 || min > 59) continue;
-    times.push(`${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`);
-  }
+  const times = findTimes(all);
   if (times[0]) {
     details.pickup_time = times[0];
     found.push("time");
@@ -520,4 +494,541 @@ export function parseJobText(text: string, now: Date = new Date()): ParseResult 
   }
 
   return { details, found };
+}
+
+/** Times in order of appearance: "15.45pm", "3.45pm", "3:45 pm", "0730hrs", "1545H", "645am", "1730pm", "8am". */
+export function findTimes(text: string): string[] {
+  const times: string[] = [];
+  const timeRe = /\b(\d{1,2})[.:](\d{2})\s*(am|pm)?\b|\b(\d{3,4})\s*(?:hrs?|h|(am|pm))\b|\b(\d{1,2})\s*(am|pm)\b/gi;
+  for (const m of text.matchAll(timeRe)) {
+    let h: number;
+    let min: number;
+    let ampm: string | undefined;
+    if (m[1] !== undefined) {
+      h = Number(m[1]);
+      min = Number(m[2]);
+      ampm = m[3];
+    } else if (m[4] !== undefined) {
+      const v = m[4].padStart(4, "0");
+      h = Number(v.slice(0, 2));
+      min = Number(v.slice(2));
+      ampm = m[5];
+    } else {
+      h = Number(m[6]);
+      min = 0;
+      ampm = m[7];
+    }
+    if (ampm && h <= 12) {
+      if (ampm.toLowerCase() === "pm" && h < 12) h += 12;
+      if (ampm.toLowerCase() === "am" && h === 12) h = 0;
+    }
+    if (h > 23 || min > 59) continue;
+    times.push(`${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`);
+  }
+  return times;
+}
+
+// =====================================================================
+// Buses and fixed routes
+// =====================================================================
+
+export type Bus = {
+  id: string;
+  plate: string;
+  seats: number | null;
+  parks_postal: string | null;
+  notes: string | null;
+  active: boolean;
+};
+
+export type Stop = { name: string | null; address: string | null; postal: string | null };
+export type Leg = { time: string; stops: Stop[] };
+
+export type RouteDetails = {
+  name: string;
+  customer: string | null;
+  bus: string | null;
+  days: number[]; // 0 = Sunday ... 6 = Saturday
+  legs: Leg[];
+  off_dates: string[];
+  starts_on: string | null;
+  ends_on: string | null;
+  notes: string | null;
+};
+
+export type RouteSnapshot = RouteDetails & { driver_id: string | null };
+export type RouteNotify = { driver_id: string; snapshot: RouteSnapshot };
+
+export type Route = RouteDetails & {
+  id: string;
+  driver_id: string | null;
+  active: boolean;
+  sent_at: string | null;
+  sent_snapshot: RouteSnapshot | null;
+  confirmed_at: string | null;
+  notify_queue: RouteNotify[];
+};
+
+export const ROUTE_KEYS: (keyof RouteDetails)[] = [
+  "name",
+  "customer",
+  "bus",
+  "days",
+  "legs",
+  "off_dates",
+  "starts_on",
+  "ends_on",
+  "notes",
+];
+
+export function emptyRoute(): RouteDetails {
+  return {
+    name: "",
+    customer: null,
+    bus: null,
+    days: [1, 2, 3, 4, 5],
+    legs: [{ time: "", stops: [emptyStop(), emptyStop()] }],
+    off_dates: [],
+    starts_on: null,
+    ends_on: null,
+    notes: null,
+  };
+}
+
+export function emptyStop(): Stop {
+  return { name: null, address: null, postal: null };
+}
+
+export function routeSnapshotOf(r: RouteDetails & { driver_id: string | null }): RouteSnapshot {
+  const s = { driver_id: r.driver_id } as RouteSnapshot;
+  for (const k of ROUTE_KEYS) (s as Record<string, unknown>)[k] = JSON.parse(JSON.stringify(r[k] ?? null));
+  return s;
+}
+
+const DAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** [1,2,3,4,5] -> "Mon to Fri"; [1,3,5] -> "Mon, Wed, Fri" */
+export function formatDays(days: number[]): string {
+  const d = [...new Set(days)].sort((a, b) => a - b);
+  if (d.length === 7) return "Every day";
+  if (!d.length) return "No days";
+  // Treat Mon..Sun as a run (Sunday last), so Mon-Sun style ranges read naturally.
+  const order = d.map((x) => (x === 0 ? 7 : x)).sort((a, b) => a - b);
+  const contiguous = order.every((x, i) => i === 0 || x === order[i - 1] + 1);
+  const name = (x: number) => DAY_SHORT[x % 7];
+  if (contiguous && order.length >= 3) return `${name(order[0])} to ${name(order[order.length - 1])}`;
+  return order.map(name).join(", ");
+}
+
+function normRoute(v: unknown): string {
+  return JSON.stringify(v ?? null, (_k, val) => (val === "" ? null : val));
+}
+
+const ROUTE_LABEL: Record<keyof RouteDetails, string> = {
+  name: "Route name",
+  customer: "Customer",
+  bus: "Bus",
+  days: "Days",
+  legs: "Times or stops",
+  off_dates: "Days off",
+  starts_on: "Start date",
+  ends_on: "End date",
+  notes: "Notes",
+};
+
+export function routeChanges(r: RouteDetails, snap: RouteSnapshot | null): string[] {
+  if (!snap) return [];
+  return ROUTE_KEYS.filter((k) => normRoute(r[k]) !== normRoute(snap[k])).map((k) => ROUTE_LABEL[k]);
+}
+
+function stopLine(s: Stop): string {
+  return place(s.name, s.address, s.postal);
+}
+
+/** Does the route run on this date (YYYY-MM-DD)? */
+export function routeRunsOn(r: RouteDetails & { active?: boolean }, date: string): boolean {
+  if (r.active === false) return false;
+  if (r.starts_on && date < r.starts_on) return false;
+  if (r.ends_on && date > r.ends_on) return false;
+  if (r.off_dates.includes(date)) return false;
+  return r.days.includes(new Date(`${date}T00:00:00Z`).getUTCDay());
+}
+
+export function buildRouteMessage(r: Route, driver: Driver | undefined, now: Date = new Date()): string {
+  const name = driver ? driver.name : "";
+  const changes = r.sent_snapshot && r.sent_snapshot.driver_id === r.driver_id ? routeChanges(r, r.sent_snapshot) : [];
+  const head = changes.length
+    ? [`⚠️ *ROUTE CHANGED* ⚠️`, `Hi ${name}, your fixed route has changed (${changes.join(", ")}). Updated route:`]
+    : [`✅ *YOUR FIXED ROUTE*`, `Hi ${name}, here is your regular route:`];
+  const lines: string[] = [...head, ""];
+  lines.push(`Route: *${r.name}*`);
+  if (r.customer) lines.push(`Customer: ${r.customer}`);
+  lines.push(`Days: *${formatDays(r.days)}*`);
+  if (r.starts_on) lines.push(`Starts: *${formatDate(r.starts_on)}* (${weekdayZh(r.starts_on)})`);
+  if (r.ends_on) lines.push(`Last day: ${formatDate(r.ends_on)}`);
+  if (r.bus) lines.push(`Bus: ${r.bus}`);
+  for (const leg of r.legs) {
+    lines.push("");
+    lines.push(`*${formatTime(leg.time)}*`);
+    leg.stops
+      .filter((s) => s.name || s.address || s.postal)
+      .forEach((s, i, all) => {
+        const label = i === 0 ? "PICKUP" : i === all.length - 1 ? "DROP-OFF" : `STOP ${i + 1}`;
+        lines.push(`${label}: ${stopLine(s)}`);
+        lines.push(mapsLink(s.postal, s.address, s.name));
+      });
+  }
+  const today = sgToday(now);
+  const upcomingOff = r.off_dates.filter((d) => d >= today).sort().slice(0, 6);
+  if (upcomingOff.length) {
+    lines.push("");
+    lines.push(`*No service on:* ${upcomingOff.map(formatDate).join(", ")}`);
+  }
+  if (r.notes) {
+    lines.push("");
+    lines.push(`Notes: ${r.notes}`);
+  }
+  lines.push("");
+  lines.push("Please reply *OK* to confirm you got this route.");
+  return lines.join("\n");
+}
+
+export function buildRouteOffMessage(item: RouteNotify, driver: Driver | undefined): string {
+  const s = item.snapshot;
+  return [
+    `❌ *ROUTE OFF* ❌`,
+    `Hi ${driver ? driver.name : ""}, you are *no longer doing* this fixed route:`,
+    "",
+    `Route: ${s.name} (${formatDays(s.days)})`,
+    ...s.legs.map((l) => `${formatTime(l.time)}: ${l.stops.filter((x) => x.name || x.postal).map((x) => x.name || x.postal).join(" → ")}`),
+    "",
+    "Please reply *OK* so we know you got this.",
+  ].join("\n");
+}
+
+export type RouteState = { tone: Tone; label: string; detail: string; key: "tell_off" | "stopped" | "no_driver" | "not_sent" | "changed" | "waiting" | "confirmed" };
+
+export function routeState(r: Route, now: Date = new Date()): RouteState {
+  if (r.notify_queue && r.notify_queue.length) {
+    return { key: "tell_off", tone: "red", label: "Tell driver it's off", detail: "A driver still thinks this is their route." };
+  }
+  if (!r.active) return { key: "stopped", tone: "grey", label: "Stopped", detail: "" };
+  if (!r.driver_id) return { key: "no_driver", tone: "red", label: "No driver", detail: "Pick a driver for this route." };
+  if (!r.sent_at) return { key: "not_sent", tone: "red", label: "Not sent yet", detail: "The driver hasn't been sent this route." };
+  const changes = routeChanges(r, r.sent_snapshot);
+  if (changes.length) {
+    return { key: "changed", tone: "red", label: "Changed, not re-sent", detail: `The driver has the old route (${changes.join(", ")}).` };
+  }
+  if (!r.confirmed_at) {
+    const mins = Math.floor((now.getTime() - new Date(r.sent_at).getTime()) / 60000);
+    const late = mins >= CONFIRM_WITHIN_MINUTES;
+    return {
+      key: "waiting",
+      tone: late ? "red" : "amber",
+      label: late ? "No reply" : "Waiting for driver",
+      detail: `Sent ${formatClock(r.sent_at)}${late ? ". Call the driver." : "."}`,
+    };
+  }
+  return { key: "confirmed", tone: "green", label: "Driver has it", detail: `Confirmed ${formatClock(r.confirmed_at)}.` };
+}
+
+// ---------- Reading a route written the usual way ----------
+
+const DAY_WORDS: Record<string, number> = { sun: 0, mon: 1, tue: 2, wed: 3, thu: 4, fri: 5, sat: 6 };
+
+/** "Mon to Fri. 645am / 1730pm (Two ways) / Jurong east MRT (S609690) - Factory ABCD (S628xxx)" */
+export function parseRouteText(text: string): { details: Partial<RouteDetails>; found: string[] } {
+  const details: Partial<RouteDetails> = {};
+  const found: string[] = [];
+  const all = text.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, " ");
+
+  // Days
+  const range = all.match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?\s*(?:to|-|–|until|till)\s*(sun|mon|tue|wed|thu|fri|sat)[a-z]*/i);
+  if (/\b(daily|every\s*day)\b/i.test(all)) details.days = [0, 1, 2, 3, 4, 5, 6];
+  else if (/\bweekdays?\b/i.test(all)) details.days = [1, 2, 3, 4, 5];
+  else if (range) {
+    const a = DAY_WORDS[range[1].toLowerCase().slice(0, 3)];
+    const b = DAY_WORDS[range[2].toLowerCase().slice(0, 3)];
+    const out: number[] = [];
+    for (let d = a; ; d = (d + 1) % 7) {
+      out.push(d);
+      if (d === b || out.length > 7) break;
+    }
+    details.days = out;
+  } else {
+    const listed = [...all.matchAll(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/gi)].map((m) => DAY_WORDS[m[1].toLowerCase().slice(0, 3)]);
+    if (listed.length) details.days = [...new Set(listed)];
+  }
+  if (details.days) found.push("days");
+
+  // Stops: postal codes in order, each with the text before it as the place name.
+  const stops: Stop[] = [];
+  const stopRe = /([^\n/\-–→>]*?)\s*\(?\s*S?\s*(\d{6})\s*\)?/gi;
+  for (const m of all.matchAll(stopRe)) {
+    const label = m[1].replace(/^[\s,.:;]+|[\s,.:;]+$/g, "").replace(/^(from|to|pickup|pick up|drop off|drop-off)\s*[:：]?\s*/i, "");
+    const comma = label.indexOf(",");
+    stops.push({
+      name: (comma > 0 ? label.slice(0, comma) : label).trim() || null,
+      address: comma > 0 ? label.slice(comma + 1).trim() || null : null,
+      postal: m[2],
+    });
+  }
+  // Remove the stops' text before reading times, so postal codes aren't taken as times.
+  const times = findTimes(all.replace(/\(?\s*S?\s*\d{6}\s*\)?/gi, " "));
+
+  const twoWay = /\b(two|2)\s*ways?\b|\breturn\b/i.test(all);
+  if (times.length && stops.length) {
+    const legs: Leg[] = [{ time: times[0], stops }];
+    if (twoWay || times.length > 1) {
+      legs.push({ time: times[1] ?? "", stops: [...stops].reverse().map((s) => ({ ...s })) });
+    }
+    details.legs = legs;
+    found.push("times", "stops");
+    if (legs.length > 1) found.push("return trip");
+  } else if (times.length) {
+    details.legs = times.map((t) => ({ time: t, stops: [emptyStop(), emptyStop()] }));
+    found.push("times");
+  }
+  return { details, found };
+}
+
+// =====================================================================
+// Where each bus is, worked out from its trips (not GPS)
+// =====================================================================
+
+export type LatLng = { lat: number; lng: number };
+
+/** The key a place is stored under in the places table. */
+export function placeKey(s: { name?: string | null; address?: string | null; postal?: string | null }): string {
+  if (s.postal && /^\d{6}$/.test(s.postal)) return s.postal;
+  return [s.name, s.address].filter(Boolean).join(", ").trim().toLowerCase();
+}
+
+export type TripStop = { label: string; key: string; at: number | null }; // at = minutes after midnight (planned)
+export type Trip = {
+  kind: "job" | "route";
+  id: string;
+  title: string;
+  driver_id: string | null;
+  bus: string | null;
+  start: number; // minutes after midnight
+  stops: TripStop[];
+  tone: Tone;
+  status: string;
+  cancelled: boolean;
+};
+
+export function minutes(time: string | null): number {
+  if (!time) return 0;
+  const [h, m] = time.split(":").map(Number);
+  return h * 60 + (m || 0);
+}
+
+export function minutesLabel(mins: number): string {
+  const h = Math.floor(mins / 60) % 24;
+  const m = Math.round(mins % 60);
+  return formatTime(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
+}
+
+export function normPlate(p: string | null | undefined): string {
+  return (p || "").replace(/\s+/g, "").toUpperCase();
+}
+
+function stopLabel(name: string | null, address: string | null, postal: string | null): string {
+  return name || address || postal || "?";
+}
+
+/** All trips on a date: ad-hoc jobs plus fixed-route legs. */
+export function tripsForDate(date: string, jobs: Job[], routes: Route[], drivers: Driver[], now: Date = new Date()): Trip[] {
+  const usualBus = (driverId: string | null) => drivers.find((d) => d.id === driverId)?.usual_bus ?? null;
+  const trips: Trip[] = [];
+  for (const j of jobs) {
+    if (j.job_date !== date) continue;
+    const st = jobState(j, now);
+    const pick = { label: stopLabel(j.pickup_name, j.pickup_address, j.pickup_postal), key: placeKey({ name: j.pickup_name, address: j.pickup_address, postal: j.pickup_postal }) };
+    const hasDrop = !!(j.dropoff_name || j.dropoff_address || j.dropoff_postal);
+    const drop = hasDrop
+      ? { label: stopLabel(j.dropoff_name, j.dropoff_address, j.dropoff_postal), key: placeKey({ name: j.dropoff_name, address: j.dropoff_address, postal: j.dropoff_postal }) }
+      : null;
+    const base = {
+      kind: "job" as const,
+      id: j.id,
+      title: j.customer || "Ad-hoc job",
+      driver_id: j.driver_id,
+      bus: j.bus || usualBus(j.driver_id),
+      tone: st.tone,
+      status: st.label,
+      cancelled: !!j.cancelled_at,
+    };
+    const start = minutes(j.pickup_time);
+    trips.push({ ...base, start, stops: [{ ...pick, at: start }, ...(drop ? [{ ...drop, at: null }] : [])] });
+    if (j.trip_type === "return" && j.return_time && drop) {
+      const back = minutes(j.return_time);
+      trips.push({ ...base, title: `${base.title} (return)`, start: back, stops: [{ ...drop, at: back }, { ...pick, at: null }] });
+    }
+    if (j.trip_type === "charter" && j.return_time) {
+      const end = minutes(j.return_time);
+      const last = drop ?? pick;
+      trips.push({ ...base, title: `${base.title} (charter until ${formatTime(j.return_time)})`, start: end, stops: [{ ...last, at: end }] });
+    }
+  }
+  for (const r of routes) {
+    if (!routeRunsOn(r, date)) continue;
+    const st = routeState(r, now);
+    r.legs.forEach((leg, i) => {
+      if (!leg.time) return;
+      const stops = leg.stops.filter((s) => s.name || s.address || s.postal);
+      if (!stops.length) return;
+      const start = minutes(leg.time);
+      trips.push({
+        kind: "route",
+        id: `${r.id}#${i}`,
+        title: r.name,
+        driver_id: r.driver_id,
+        bus: r.bus || usualBus(r.driver_id),
+        start,
+        stops: stops.map((s, k) => ({ label: stopLabel(s.name, s.address, s.postal), key: placeKey(s), at: k === 0 ? start : null })),
+        tone: st.tone,
+        status: st.label,
+        cancelled: false,
+      });
+    });
+  }
+  return trips.sort((a, b) => a.start - b.start);
+}
+
+export function distanceKm(a: LatLng, b: LatLng): number {
+  const R = 6371;
+  const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+  const dLng = ((b.lng - a.lng) * Math.PI) / 180;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos((a.lat * Math.PI) / 180) * Math.cos((b.lat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+
+/** Rough drive time in Singapore: road distance ~1.35x straight line, ~38 km/h average, plus 5 minutes at the stop. */
+export function driveMinutes(a: LatLng, b: LatLng): number {
+  return Math.max(8, Math.round((distanceKm(a, b) * 1.35 * 60) / 38) + 5);
+}
+
+export type BusPosition = {
+  plate: string;
+  driver_id: string | null;
+  at: LatLng | null;
+  state: string; // plain words: "On the way to X", "Waiting at X"
+  moving: boolean;
+  trips: Trip[];
+  missing: string[]; // places without a map position
+  idle: boolean;
+};
+
+/** Fill in planned arrival times for stops after the first, using drive-time estimates. */
+export function timedStops(trip: Trip, places: Map<string, LatLng>): { stop: TripStop; at: number; pos: LatLng | null }[] {
+  const out: { stop: TripStop; at: number; pos: LatLng | null }[] = [];
+  let t = trip.start;
+  let prev: LatLng | null = null;
+  for (const s of trip.stops) {
+    const pos = places.get(s.key) ?? null;
+    if (s.at != null) t = s.at;
+    else if (prev && pos) t += driveMinutes(prev, pos);
+    else t += 30;
+    out.push({ stop: s, at: t, pos });
+    if (pos) prev = pos;
+  }
+  return out;
+}
+
+export function busPositions(
+  trips: Trip[],
+  buses: Bus[],
+  drivers: Driver[],
+  places: Map<string, LatLng>,
+  nowMinutes: number,
+): BusPosition[] {
+  const byBus = new Map<string, Trip[]>();
+  for (const t of trips) {
+    if (t.cancelled) continue;
+    const key = normPlate(t.bus) || (t.driver_id ? `driver:${t.driver_id}` : "");
+    if (!key) continue;
+    if (!byBus.has(key)) byBus.set(key, []);
+    byBus.get(key)!.push(t);
+  }
+  const out: BusPosition[] = [];
+  const parkFor = (plate: string) => {
+    const bus = buses.find((b) => normPlate(b.plate) === plate);
+    return bus?.parks_postal ? places.get(bus.parks_postal) ?? null : null;
+  };
+
+  for (const [key, list] of byBus) {
+    const plate = key.startsWith("driver:") ? (drivers.find((d) => `driver:${d.id}` === key)?.name ?? "No bus") : list[0].bus!.trim().toUpperCase();
+    const legs = list.map((t) => ({ trip: t, stops: timedStops(t, places) })).sort((a, b) => a.trip.start - b.trip.start);
+    const missing = [...new Set(legs.flatMap((l) => l.stops.filter((s) => !s.pos).map((s) => s.stop.label)))];
+    const driverId = list.find((t) => t.driver_id)?.driver_id ?? null;
+    let at: LatLng | null = null;
+    let state = "";
+    let moving = false;
+
+    const first = legs[0];
+    const firstPos = first.stops.find((s) => s.pos);
+    if (nowMinutes < first.stops[0].at) {
+      at = parkFor(key) ?? firstPos?.pos ?? null;
+      state = `First trip at ${minutesLabel(first.trip.start)} from ${first.stops[0].stop.label}`;
+    } else {
+      // Find the leg we're in, or the last one that started.
+      let current = first;
+      for (const l of legs) if (l.stops[0].at <= nowMinutes) current = l;
+      const placed = current.stops.filter((s) => s.pos);
+      const end = current.stops[current.stops.length - 1];
+      if (nowMinutes >= end.at || placed.length < 2) {
+        const lastPlaced = placed[placed.length - 1];
+        at = lastPlaced?.pos ?? null;
+        const next = legs.find((l) => l.stops[0].at > nowMinutes);
+        state = `${nowMinutes >= end.at ? "Done at" : "At"} ${end.stop.label}${next ? `. Next trip ${minutesLabel(next.trip.start)}` : ". No more trips today"}`;
+      } else {
+        for (let i = 0; i < placed.length - 1; i++) {
+          const a = placed[i];
+          const b = placed[i + 1];
+          if (nowMinutes >= a.at && nowMinutes <= b.at) {
+            const f = b.at === a.at ? 1 : (nowMinutes - a.at) / (b.at - a.at);
+            at = { lat: a.pos!.lat + (b.pos!.lat - a.pos!.lat) * f, lng: a.pos!.lng + (b.pos!.lng - a.pos!.lng) * f };
+            state = `On the way to ${b.stop.label}, due ${minutesLabel(b.at)}`;
+            moving = true;
+            break;
+          }
+        }
+        if (!at) {
+          at = placed[0].pos;
+          state = `At ${placed[0].stop.label}`;
+        }
+      }
+    }
+    out.push({ plate, driver_id: driverId, at, state, moving, trips: list.sort((a, b) => a.start - b.start), missing, idle: false });
+  }
+
+  for (const b of buses) {
+    if (!b.active || byBus.has(normPlate(b.plate))) continue;
+    const driver = drivers.find((d) => normPlate(d.usual_bus) === normPlate(b.plate));
+    out.push({
+      plate: b.plate.toUpperCase(),
+      driver_id: driver?.id ?? null,
+      at: b.parks_postal ? places.get(b.parks_postal) ?? null : null,
+      state: "No trips today",
+      moving: false,
+      trips: [],
+      missing: b.parks_postal && !places.get(b.parks_postal) ? [b.parks_postal] : [],
+      idle: true,
+    });
+  }
+  return out.sort((a, b) => a.plate.localeCompare(b.plate));
+}
+
+/** Fixed routes this driver has on this date, as "6:45am Jurong East MRT → Factory ABCD". */
+export function driverRouteTimes(driverId: string | null, date: string, routes: Route[]): { time: string; label: string }[] {
+  if (!driverId) return [];
+  return routes
+    .filter((r) => r.driver_id === driverId && routeRunsOn(r, date))
+    .flatMap((r) =>
+      r.legs
+        .filter((l) => l.time)
+        .map((l) => ({ time: l.time, label: `${r.name}: ${l.stops.filter((s) => s.name || s.postal).map((s) => s.name || s.postal).join(" → ")}` })),
+    );
 }

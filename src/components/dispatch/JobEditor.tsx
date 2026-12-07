@@ -6,11 +6,14 @@ import {
   buildJobMessage,
   clashes,
   DETAIL_KEYS,
+  driverRouteTimes,
+  formatTime,
   emptyDetails,
   parseJobText,
   type Driver,
   type Job,
   type JobDetails,
+  type Route,
   type TripType,
 } from "@/lib/dispatch/logic";
 import { applyCancel, applyEdit, markSent, openWhatsApp } from "./actions";
@@ -20,6 +23,7 @@ type Props = {
   date: string; // default date for a new job
   drivers: Driver[];
   allJobs: Job[];
+  routes?: Route[];
   onClose: () => void;
   onSaved: () => void;
 };
@@ -36,7 +40,7 @@ function toForm(job: Job | null, date: string): Form {
 const s = (v: string | null | undefined) => v ?? "";
 const n = (v: string) => (v.trim() === "" ? null : v.trim());
 
-export default function JobEditor({ job, date, drivers, allJobs, onClose, onSaved }: Props) {
+export default function JobEditor({ job, date, drivers, allJobs, routes = [], onClose, onSaved }: Props) {
   const [form, setForm] = useState<Form>(() => toForm(job, date));
   const [paste, setPaste] = useState("");
   const [found, setFound] = useState("");
@@ -90,6 +94,7 @@ export default function JobEditor({ job, date, drivers, allJobs, onClose, onSave
     driver,
   );
   const warnings = clashes(candidate, allJobs);
+  const routeTimes = driverRouteTimes(form.driver_id, form.job_date, routes);
   const sentToOther = job?.sent_snapshot?.driver_id && job.sent_snapshot.driver_id !== form.driver_id;
   const oldDriver = sentToOther ? drivers.find((d) => d.id === job!.sent_snapshot!.driver_id) : undefined;
 
@@ -323,6 +328,12 @@ export default function JobEditor({ job, date, drivers, allJobs, onClose, onSave
               ⚠ {w}
             </p>
           ))}
+          {routeTimes.length > 0 && (
+            <p className="warn">
+              ⚠ {driver?.name} also has a fixed route this day:{" "}
+              {routeTimes.map((t) => `${formatTime(t.time)} ${t.label}`).join("; ")}. Check the times don&apos;t overlap.
+            </p>
+          )}
           {sentToOther && (
             <p className="warn">
               ⚠ This job was already sent to {oldDriver?.name ?? "another driver"}. After you save, the board will remind
