@@ -23,16 +23,23 @@ function readList(text: string): { ok: Row[]; bad: string[] } {
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line) continue;
-    const parts = line.split(/\s*[,;\t]\s*/).filter(Boolean);
+    // Columns from Excel come with tabs; typed lists use commas.
+    const parts = line.split(line.includes("\t") ? /\s*\t\s*/ : /\s*[,;]\s*/).map((p) => p.trim());
     const plate = normPlate(parts[0]);
     if (!/^[A-Z]{1,3}\d{1,4}[A-Z]?$/.test(plate)) {
       bad.push(line);
       continue;
     }
-    const rest = parts.slice(1).join(" ");
-    const postal = rest.match(/(?<!\d)\d{6}(?!\d)/)?.[0] ?? null;
-    const seats = rest.replace(postal ?? "\u0000", "").match(/\b\d{1,2}\b/)?.[0];
-    ok.push({ plate, seats: seats ? Number(seats) : null, parks_postal: postal, notes: null, active: true });
+    let seats: number | null = null;
+    let postal: string | null = null;
+    const notes: string[] = [];
+    for (const p of parts.slice(1)) {
+      if (!p) continue;
+      if (/^\d{6}$/.test(p) && !postal) postal = p;
+      else if (/^\d{1,2}(\.0)?$/.test(p) && seats === null) seats = Math.round(Number(p));
+      else notes.push(p);
+    }
+    ok.push({ plate, seats, parks_postal: postal, notes: notes.join(". ") || null, active: true });
   }
   return { ok, bad };
 }
@@ -200,8 +207,8 @@ function Buses() {
         <fieldset className="paste">
           <legend>Paste a list</legend>
           <p className="hint">
-            In Excel, put the columns in this order: plate, seats, parks-at postal code. Select the rows, copy, and paste them here.
-            Seats and postal code are optional.
+            In Excel, put the columns in this order: plate, seats, parks-at postal code, notes. Select the rows, copy, and paste them here.
+            Seats, postal code and notes are optional.
           </p>
           <textarea value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={"PC1234A\t45\t640123\nPD5678B\t23"} />
           <div className="job-actions">
