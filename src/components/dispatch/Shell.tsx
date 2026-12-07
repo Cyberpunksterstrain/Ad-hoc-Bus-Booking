@@ -64,7 +64,11 @@ export default function Shell({ children, full = false }: { children: React.Reac
   return (
     <>
       <header className="top">
-        <span className="brand">Dispatch</span>
+        <Link href="/dispatch" className="brand">
+          <span className="brand-mark" aria-hidden="true">G</span>
+          Goh Transport
+          <small>Dispatch</small>
+        </Link>
         <nav aria-label="Dispatch">
           {links.map((l) => (
             <Link key={l.href} href={l.href} aria-current={path === l.href ? "page" : undefined}>
