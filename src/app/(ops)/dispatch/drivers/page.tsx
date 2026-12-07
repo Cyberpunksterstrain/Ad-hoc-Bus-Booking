@@ -16,25 +16,72 @@ export default function DriversPage() {
 type Row = Omit<Driver, "id"> & { id?: string };
 const blank: Row = { name: "", phone: "", usual_bus: "", notes: "", active: true };
 
-// "Tan Ah Huat, 9123 4567, PC1234A" -> driver. One per line; bus is optional.
+const PHONE = /(?:\+?65[\s-]?)?([3689]\d{3})[\s-]?(\d{4})/;
+const PLATE = /^[A-Z]{1,3}\d{1,4}[A-Z]?$/;
+const HEADING = /^(no\.?|seater|vehicle no\.?|previous no\.?|driver name|h\/p no\.?)$/i;
+
+// Excel sometimes carries invisible formatting characters next to phone numbers.
+function tidy(v: string): string {
+  return v.replace(/\p{Cf}/gu, "").trim();
+}
+
+/** A row copied from the Excel list: No. | Seater | Vehicle No. | Previous No. | Driver Name | H/P No.,
+ *  often two sets side by side. Each phone cell closes one driver; the first plate before it is the bus. */
+function readExcelRow(raw: string, ok: Row[], bad: string[]) {
+  let plates: string[] = [];
+  let name = "";
+  const missingPhone = () => {
+    if (name && !/^(scrap|under tp)$/i.test(name)) bad.push(`${name} (${plates[0] ?? "no bus"}): no phone number`);
+  };
+  let afterSeats = false; // a plate right after a seat count is a new vehicle, not a "Previous No."
+  for (const part of raw.split("\t")) {
+    const cell = tidy(part);
+    if (!cell) continue;
+    const phone = cell.match(PHONE);
+    const plateish = cell.split(/\s*\/\s*/).map((x) => x.replace(/\s+/g, "").toUpperCase());
+    const isNumber = /^[\d.]+$/.test(cell);
+    if (phone && !/[a-z]{3,}/i.test(cell.replace(PHONE, ""))) {
+      if (name) ok.push({ name, phone: phone[1] + phone[2], usual_bus: plates[0] ?? null, notes: null, active: true });
+      plates = [];
+      name = "";
+    } else if (plateish.every((x) => PLATE.test(x))) {
+      if (name || afterSeats) {
+        missingPhone();
+        plates = [];
+        name = "";
+      }
+      plates.push(plateish[0]);
+    } else if (/[a-z]/i.test(cell) && !/^\(.*\)$/.test(cell) && !HEADING.test(cell)) {
+      name = cell;
+    }
+    afterSeats = isNumber;
+  }
+  missingPhone();
+}
+
+// "Tan Ah Huat, 9123 4567, PC1234A" -> driver. One per line; bus is optional. Rows copied from Excel work too.
 function readList(text: string): { ok: Row[]; bad: string[] } {
   const ok: Row[] = [];
   const bad: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim();
+    const line = tidy(raw);
     if (!line) continue;
-    const phone = line.match(/(\+?65[\s-]?)?[3689]\d{3}[\s-]?\d{4}/);
+    if (raw.includes("\t")) {
+      readExcelRow(raw, ok, bad);
+      continue;
+    }
+    const phone = line.match(PHONE);
     if (!phone) {
       bad.push(line);
       continue;
     }
-    const name = line.slice(0, phone.index).replace(/[,;\t\s-]+$/, "").trim();
-    const after = line.slice((phone.index ?? 0) + phone[0].length).replace(/^[,;\t\s-]+/, "").trim();
+    const name = line.slice(0, phone.index).replace(/[,;\s-]+$/, "").trim();
+    const after = line.slice((phone.index ?? 0) + phone[0].length).replace(/^[,;\s-]+/, "").trim();
     if (!name) {
       bad.push(line);
       continue;
     }
-    ok.push({ name, phone: phone[0].replace(/\D/g, "").replace(/^65(?=\d{8}$)/, ""), usual_bus: after || null, notes: null, active: true });
+    ok.push({ name, phone: phone[1] + phone[2], usual_bus: after ? after.replace(/\s+/g, "").toUpperCase() : null, notes: null, active: true });
   }
   return { ok, bad };
 }
@@ -112,17 +159,29 @@ function Drivers() {
 
   async function importList() {
     const { ok, bad } = readList(paste);
-    const known = new Set(drivers.map((d) => waNumber(d.phone)));
-    const fresh = ok.filter((r) => !known.has(waNumber(r.phone)));
+    // The same phone twice in the paste: keep the first.
+    const seen = new Set<string>();
+    const unique = ok.filter((r) => !seen.has(waNumber(r.phone)) && seen.add(waNumber(r.phone)));
+    const byPhone = new Map(drivers.map((d) => [waNumber(d.phone), d]));
+    const fresh = unique.filter((r) => !byPhone.has(waNumber(r.phone)));
+    // Drivers already on the list: bring their name and bus in line with the paste.
+    const changed: Driver[] = [];
+    for (const r of unique) {
+      const d = byPhone.get(waNumber(r.phone));
+      if (!d) continue;
+      const bus = r.usual_bus || d.usual_bus;
+      if (bus !== d.usual_bus || r.name !== d.name) changed.push({ ...d, name: r.name, usual_bus: bus });
+    }
     setBusy(true);
     try {
       await addDrivers(fresh);
+      for (const d of changed) await saveDriver(d);
       setPaste("");
       setPasteNote(
         [
           `Added ${fresh.length} driver${fresh.length === 1 ? "" : "s"}.`,
-          ok.length > fresh.length ? `${ok.length - fresh.length} already on the list (same phone), skipped.` : "",
-          bad.length ? `Couldn't read ${bad.length} line${bad.length === 1 ? "" : "s"}: ${bad.join(" | ")}` : "",
+          changed.length ? `Updated the name or bus of ${changed.length} driver${changed.length === 1 ? "" : "s"} already on the list.` : "",
+          bad.length ? `Not added (${bad.length}): ${bad.join(" | ")}` : "",
         ]
           .filter(Boolean)
           .join(" "),
@@ -193,7 +252,7 @@ function Drivers() {
         <fieldset className="paste">
           <legend>Paste a list</legend>
           <p style={{ margin: "0 0 8px", color: "var(--muted)", fontSize: "0.92rem" }}>
-            One driver per line: name, phone, bus (bus is optional). You can copy this straight from Excel.
+            Copy the rows straight from your Excel driver list, or type one driver per line: name, phone, bus. Drivers already on the list get their name and bus updated.
           </p>
           <textarea
             value={paste}
