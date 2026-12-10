@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Shell from "@/components/dispatch/Shell";
-import { addBuses, addDrivers, listBuses, listDrivers, listJobs, listRoutes, saveDriver, saveJob, saveRoute } from "@/lib/dispatch/data";
+import { addBuses, addDrivers, listBuses, saveBus, listDrivers, listJobs, listRoutes, saveDriver, saveJob, saveRoute } from "@/lib/dispatch/data";
 import { addDays, normPlate, prettyPhone, sgToday, waNumber, type Bus, type Driver } from "@/lib/dispatch/logic";
 
 export default function DriversPage() {
@@ -19,7 +19,7 @@ const blank: Row = { name: "", phone: "", usual_bus: "", notes: "", active: true
 
 const PHONE = /(?:\+?65[\s-]?)?([3689]\d{3})[\s-]?(\d{4})/;
 const PLATE = /^[A-Z]{1,3}\d{1,4}[A-Z]?$/;
-const HEADING = /^(no\.?|seater|vehicle no\.?|previous no\.?|driver name|h\/p no\.?)$/i;
+const HEADING = /^(no\.?|seats?|seater|vehicle( no\.?| number)?|bus( no\.?| number)?|previous no\.?|(driver )?name|driver|h\/?p( no\.?)?|(hand)?phone( no\.?| number)?|mobile( no\.?| number)?|whatsapp)$/i;
 
 // Excel sometimes carries invisible formatting characters next to phone numbers.
 function tidy(v: string): string {
@@ -74,6 +74,12 @@ function readList(text: string): { ok: Row[]; bad: string[]; vehicles: Vehicle[]
     if (!line) continue;
     if (raw.includes("\t")) {
       readExcelRow(raw, ok, bad, vehicles);
+      continue;
+    }
+    // Typed in the Excel order: seater, bus, name, phone ("45, PC1234A, Tan Ah Huat, 9123 4567").
+    const first = line.split(/[,;]/)[0].trim();
+    if (/^\d{1,2}$/.test(first) || PLATE.test(first.replace(/\s+/g, "").toUpperCase())) {
+      readExcelRow(line.split(/\s*[,;]\s*/).join("\t"), ok, bad, vehicles);
       continue;
     }
     const phone = line.match(PHONE);
@@ -228,6 +234,11 @@ function Drivers() {
     const { ok, bad, vehicles } = readList(paste);
     // Vehicles from the Excel rows that aren't on the Buses list yet, with their seats.
     const knownPlates = new Set(buses.map((b) => normPlate(b.plate)));
+    // Buses already on the list: take the seats from the paste.
+    const seatFixes = buses.flatMap((b) => {
+      const v = vehicles.find((x) => x.plate === normPlate(b.plate) && x.seats);
+      return v && v.seats !== b.seats ? [{ ...b, seats: v.seats }] : [];
+    });
     const newBuses = vehicles
       .filter((v) => !knownPlates.has(v.plate) && knownPlates.add(v.plate))
       .map((v) => ({ plate: v.plate, seats: v.seats, parks_postal: null, notes: null, active: true }));
@@ -248,12 +259,14 @@ function Drivers() {
     try {
       await addDrivers(fresh);
       await addBuses(newBuses).catch(() => undefined);
+      for (const b of seatFixes) await saveBus(b).catch(() => undefined);
       for (const d of changed) await saveDriver(d);
       setPaste("");
       setPasteNote(
         [
           `Added ${fresh.length} driver${fresh.length === 1 ? "" : "s"}.`,
           newBuses.length ? `Added ${newBuses.length} bus${newBuses.length === 1 ? "" : "es"} to the Buses list.` : "",
+          seatFixes.length ? `Updated the seats of ${seatFixes.length} bus${seatFixes.length === 1 ? "" : "es"}.` : "",
           changed.length ? `Updated the name or bus of ${changed.length} driver${changed.length === 1 ? "" : "s"} already on the list.` : "",
           bad.length ? `Not added (${bad.length}): ${bad.join(" | ")}` : "",
         ]
@@ -327,12 +340,12 @@ function Drivers() {
         <fieldset className="paste">
           <legend>Paste a list</legend>
           <p style={{ margin: "0 0 8px", color: "var(--muted)", fontSize: "0.92rem" }}>
-            Copy the rows straight from your Excel driver list, or type one driver per line: name, phone, bus. Drivers already on the list get their name and bus updated.
+            Copy the rows straight from your Excel driver list, or type one driver per line in this order: seater, bus, driver name, phone. Drivers already on the list get their name and bus updated, and the seats go on the Buses list.
           </p>
           <textarea
             value={paste}
             onChange={(e) => setPaste(e.target.value)}
-            placeholder={"Tan Ah Huat, 9123 4567, PC1234A\nMuthu Raj, 8765 4321"}
+            placeholder={"45, PC1234A, Tan Ah Huat, 9123 4567\n40, PC5678B, Muthu Raj, 8765 4321"}
           />
           <div className="job-actions">
             <button className="btn primary" type="button" onClick={importList} disabled={busy || !paste.trim()}>
