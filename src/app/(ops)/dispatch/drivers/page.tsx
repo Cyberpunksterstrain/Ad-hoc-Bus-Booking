@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Shell from "@/components/dispatch/Shell";
-import { addBuses, addDrivers, listBuses, saveBus, listDrivers, listJobs, listRoutes, saveDriver, saveJob, saveRoute } from "@/lib/dispatch/data";
+import { addBuses, addDrivers, deleteDrivers, listBuses, saveBus, listDrivers, listJobs, listRoutes, saveDriver, saveJob, saveRoute } from "@/lib/dispatch/data";
 import { addDays, normPlate, prettyPhone, sgToday, waNumber, type Bus, type Driver } from "@/lib/dispatch/logic";
 
 export default function DriversPage() {
@@ -103,6 +103,7 @@ function Drivers() {
   const [buses, setBuses] = useState<Bus[]>([]);
   const [swap, setSwap] = useState<{ id: string; plate: string; moveTrips: boolean } | null>(null);
   const [swapNote, setSwapNote] = useState("");
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Row>(blank);
   const [editing, setEditing] = useState<Row | null>(null);
@@ -224,6 +225,38 @@ function Drivers() {
   }
 
   const seatsOf = (plate: string | null) => buses.find((b) => normPlate(b.plate) === normPlate(plate))?.seats ?? null;
+
+  async function remove(list: Driver[]) {
+    if (!list.length) return;
+    const what = list.length === 1 ? list[0].name : `these ${list.length} drivers`;
+    const ok = window.confirm(
+      `Delete ${what}? This can't be undone.
+
+Their jobs and fixed routes stay, but will show "No driver", and their past trips will no longer count under their name on Trip counts.
+
+If a driver has only left or is on leave, press Cancel and use "Mark not driving" instead.`,
+    );
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await deleteDrivers(list.map((d) => d.id));
+      setPicked(new Set());
+      setEditing(null);
+      setSwap(null);
+      setSwapNote(`Deleted ${list.length === 1 ? list[0].name : `${list.length} drivers`}.`);
+      await load();
+    } catch (e) {
+      setError(`Couldn't delete: ${(e as Error).message}`);
+    }
+    setBusy(false);
+  }
+
+  function pick(id: string, on: boolean) {
+    const next = new Set(picked);
+    if (on) next.add(id);
+    else next.delete(id);
+    setPicked(next);
+  }
 
   async function toggle(d: Driver) {
     await saveDriver({ ...d, active: !d.active });
@@ -378,6 +411,17 @@ function Drivers() {
           onChange={(e) => setSearch(e.target.value)}
           style={{ border: "1px solid #cfccc2", borderRadius: 8, padding: "8px 10px", minWidth: 240, fontSize: 16 }}
         />
+        <span className="spacer" />
+        {picked.size > 0 && (
+          <button className="btn danger" disabled={busy} onClick={() => remove(drivers.filter((d) => picked.has(d.id)))}>
+            Delete {picked.size} ticked
+          </button>
+        )}
+        {drivers.length > 0 && (
+          <button className="btn" disabled={busy} onClick={() => remove(drivers)}>
+            Delete all {drivers.length} drivers
+          </button>
+        )}
       </div>
 
       {shown.length === 0 ? (
@@ -387,6 +431,14 @@ function Drivers() {
           <table className="list">
             <thead>
               <tr>
+                <th className="tick">
+                  <input
+                    type="checkbox"
+                    aria-label="Tick every driver shown"
+                    checked={shown.length > 0 && shown.every((d) => picked.has(d.id))}
+                    onChange={(e) => setPicked(e.target.checked ? new Set([...picked, ...shown.map((d) => d.id)]) : new Set())}
+                  />
+                </th>
                 <th>Name</th>
                 <th>WhatsApp</th>
                 <th>Usual bus</th>
@@ -399,6 +451,7 @@ function Drivers() {
               {shown.map((d) =>
                 editing?.id === d.id ? (
                   <tr key={d.id}>
+                    <td className="tick"></td>
                     <td>
                       <input value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
                     </td>
@@ -427,6 +480,9 @@ function Drivers() {
                   </tr>
                 ) : (
                   <tr key={d.id} className={d.active ? "" : "inactive"}>
+                    <td className="tick">
+                      <input type="checkbox" aria-label={`Tick ${d.name}`} checked={picked.has(d.id)} onChange={(e) => pick(d.id, e.target.checked)} />
+                    </td>
                     <td>
                       {d.name}
                       {!d.active && " (not driving)"}
@@ -446,6 +502,9 @@ function Drivers() {
                       </button>{" "}
                       <button className="btn small" onClick={() => toggle(d)}>
                         {d.active ? "Mark not driving" : "Mark driving"}
+                      </button>{" "}
+                      <button className="btn small danger" disabled={busy} onClick={() => remove([d])}>
+                        Delete
                       </button>
                     </td>
                   </tr>
@@ -456,7 +515,7 @@ function Drivers() {
                 return [
                   row,
                   <tr key={`${d.id}-swap`} className="swap-row">
-                    <td colSpan={6}>
+                    <td colSpan={7}>
                       <div className="swap">
                         <strong>Change {d.name}&apos;s bus{d.usual_bus ? ` (now ${d.usual_bus})` : ""}</strong>
                         <label className="field">

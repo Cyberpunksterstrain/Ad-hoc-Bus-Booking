@@ -250,6 +250,17 @@ export async function addBuses(list: Omit<Bus, "id">[]): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
+/** Remove drivers for good. Their jobs and routes stay, with no driver. */
+export async function deleteDrivers(ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  if (isDemo) {
+    demoWrite(DEMO_DRIVERS, demoRead(DEMO_DRIVERS, seedDrivers).filter((d) => !ids.includes(d.id)));
+    return;
+  }
+  const { error } = await db().from("drivers").delete().in("id", ids);
+  if (error) throw new Error(error.message);
+}
+
 /** Remove buses for good. Drivers, routes and jobs keep the plate written on them. */
 export async function deleteBuses(ids: string[]): Promise<void> {
   if (!ids.length) return;
