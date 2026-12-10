@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Shell from "@/components/dispatch/Shell";
 import RouteEditor from "@/components/dispatch/RouteEditor";
 import {
-  openWhatsApp,
+  deliver,
   routeClearNotify,
   routeMarkConfirmed,
   routeMarkSent,
@@ -12,7 +12,7 @@ import {
   routeOffMessage,
 } from "@/components/dispatch/actions";
 import { listDrivers, listRoutes, saveRoute } from "@/lib/dispatch/data";
-import { formatDays, formatTime, prettyPhone, routeChanges, routeState, waNumber, type Driver, type Route } from "@/lib/dispatch/logic";
+import { formatDays, formatTime, prettyPhone, routeChanges, routeOffSend, routeSend, routeState, waNumber, type Driver, type Route } from "@/lib/dispatch/logic";
 
 export default function RoutesPage() {
   return (
@@ -162,8 +162,9 @@ function RouteCard({ route: r, drivers, onEdit, onUpdate }: CardProps) {
 
   function send() {
     if (!driver) return;
-    openWhatsApp(driver.phone, routeMessage(r, drivers));
-    onUpdate(routeMarkSent(r));
+    void deliver(driver, routeMessage(r, drivers), routeSend(r)).then((error) => {
+      if (!error) onUpdate(routeMarkSent(r));
+    });
   }
 
   async function copy() {
@@ -212,8 +213,10 @@ function RouteCard({ route: r, drivers, onEdit, onUpdate }: CardProps) {
               key={item.driver_id}
               className="btn primary"
               onClick={() => {
-                if (d) openWhatsApp(d.phone, routeOffMessage(item, drivers));
-                onUpdate(routeClearNotify(r, item.driver_id));
+                if (!d) return onUpdate(routeClearNotify(r, item.driver_id));
+                void deliver(d, routeOffMessage(item, drivers), routeOffSend(item)).then((error) => {
+                  if (!error) onUpdate(routeClearNotify(r, item.driver_id));
+                });
               }}
             >
               Tell {d?.name ?? "driver"} it&apos;s off (WhatsApp)
@@ -231,7 +234,7 @@ function RouteCard({ route: r, drivers, onEdit, onUpdate }: CardProps) {
           </button>
         )}
         {r.active && driver && (state.key === "waiting" || state.key === "confirmed") && (
-          <button className="btn" onClick={() => openWhatsApp(driver.phone, routeMessage(r, drivers))}>
+          <button className="btn" onClick={() => void deliver(driver, routeMessage(r, drivers), routeSend(r))}>
             Send again
           </button>
         )}

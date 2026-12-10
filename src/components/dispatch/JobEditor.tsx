@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { deleteJob, saveJob, type JobInput } from "@/lib/dispatch/data";
+import { deleteJob, saveJob, sendWa, waAutoOn, type JobInput } from "@/lib/dispatch/data";
 import {
+  jobSend,
   buildJobMessage,
   clashes,
   DETAIL_KEYS,
@@ -123,6 +124,25 @@ export default function JobEditor({ job, date, drivers, allJobs, routes = [], on
       ...form,
       return_time: form.trip_type === "one_way" ? null : form.return_time,
     });
+    if (send && driver && waAutoOn()) {
+      // Automatic WhatsApp: save first so the job has its id for the driver's buttons, then send, then mark sent.
+      setBusy(true);
+      try {
+        const saved = await saveJob(input);
+        const error = await sendWa(driver.id, jobSend(saved));
+        if (error) {
+          setError(`Saved, but couldn't send automatically: ${error}. Use "Copy message" on the board and send it by hand.`);
+          setBusy(false);
+          return;
+        }
+        await saveJob(markSent(saved));
+        onSaved();
+      } catch (e) {
+        setError(`Couldn't save: ${(e as Error).message}`);
+        setBusy(false);
+      }
+      return;
+    }
     let toSave = input;
     if (send && driver) {
       const msgJob = { ...(input as Job), id: job?.id ?? "new" };

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { getSession, isDemo, isStaff, signOut, type Session } from "@/lib/dispatch/data";
+import { getSession, isDemo, isStaff, loadWaAuto, signOut, type Session } from "@/lib/dispatch/data";
 
 type Gate = { state: "checking" } | { state: "not-staff"; email: string } | { state: "ok"; session: Session };
 
@@ -23,6 +23,7 @@ export default function Shell({ children, full = false }: { children: React.Reac
         return;
       }
       const ok = await isStaff();
+      if (ok) await loadWaAuto(); // is automatic WhatsApp on? Send buttons need to know
       if (!alive) return;
       setGate(ok ? { state: "ok", session } : { state: "not-staff", email: session.email });
     })();
@@ -60,6 +61,7 @@ export default function Shell({ children, full = false }: { children: React.Reac
     { href: "/dispatch/drivers", label: "Drivers" },
     { href: "/dispatch/buses", label: "Buses" },
     { href: "/dispatch/trips", label: "Trip counts" },
+    { href: "/dispatch/whatsapp", label: "WhatsApp" },
   ];
 
   return (

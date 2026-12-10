@@ -12,8 +12,9 @@ import {
   type NotifyItem,
   type Route,
   type RouteNotify,
+  type WaSend,
 } from "@/lib/dispatch/logic";
-import type { JobInput, RouteInput } from "@/lib/dispatch/data";
+import { sendWa, waAutoOn, type JobInput, type RouteInput } from "@/lib/dispatch/data";
 
 export function markSent(job: Job): Job {
   return { ...job, sent_at: new Date().toISOString(), sent_snapshot: snapshotOf(job), confirmed_at: null };
@@ -109,4 +110,19 @@ export function routeMessage(r: Route, drivers: Driver[]): string {
 
 export function routeOffMessage(item: RouteNotify, drivers: Driver[]): string {
   return buildRouteOffMessage(item, drivers.find((d) => d.id === item.driver_id));
+}
+
+/**
+ * Send to a driver. With automatic WhatsApp off (or not set up), opens WhatsApp with the text, as before.
+ * With it on, the server sends the approved template with buttons. Returns an error message or null.
+ * Opening WhatsApp happens before any wait, so the browser doesn't block the new tab.
+ */
+export async function deliver(driver: Driver, text: string, send: WaSend): Promise<string | null> {
+  if (!waAutoOn()) {
+    openWhatsApp(driver.phone, text);
+    return null;
+  }
+  const error = await sendWa(driver.id, send);
+  if (error) window.alert(`Couldn't send to ${driver.name} automatically: ${error}\n\nUse "Copy message" and send it by hand.`);
+  return error;
 }

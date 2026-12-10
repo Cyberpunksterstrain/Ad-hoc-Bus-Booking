@@ -4,7 +4,7 @@
 // On a computer without Supabase keys it falls back to a demo that keeps data in this browser only.
 
 import { createClient } from "@/lib/supabase/client";
-import { addDays, sgToday, type Bus, type Driver, type Job, type LatLng, type Route, type TripCheck } from "./logic";
+import { addDays, sgToday, type Bus, type Driver, type Job, type LatLng, type Route, type TripCheck, type WaSend, type WaSettings } from "./logic";
 
 export const isDemo = !process.env.SUPABASE_BROWSER_URL || !process.env.SUPABASE_BROWSER_KEY;
 
@@ -417,4 +417,78 @@ export async function saveCheck(c: TripCheck): Promise<void> {
   }
   const { error } = await db().from("trip_checks").upsert({ ...c, updated_at: new Date().toISOString() });
   if (error) throw new Error(error.message);
+}
+
+// ---------- Automatic WhatsApp ----------
+
+const DEMO_WA = "dispatch-demo-wa";
+const WA_DEFAULTS: WaSettings = { auto_on: false, day_start: 7, day_end: 18, owner_phone: null, ops_phones: [] };
+
+export async function getWaSettings(): Promise<WaSettings> {
+  if (isDemo) return demoRead<WaSettings>(DEMO_WA, () => WA_DEFAULTS);
+  const { data, error } = await db().from("wa_settings").select("auto_on, day_start, day_end, owner_phone, ops_phones").eq("id", 1).maybeSingle();
+  if (error) throw new Error(error.message);
+  return { ...WA_DEFAULTS, ...(data ?? {}) };
+}
+
+export async function saveWaSettings(s: WaSettings): Promise<void> {
+  if (isDemo) {
+    demoWrite(DEMO_WA, s);
+    waAuto = s.auto_on;
+    return;
+  }
+  const { error } = await db().from("wa_settings").upsert({ id: 1, ...s, updated_at: new Date().toISOString() });
+  if (error) throw new Error(error.message);
+  waAuto = s.auto_on;
+}
+
+export type WaLogRow = { id: number; created_at: string; direction: "in" | "out"; phone: string | null; driver_id: string | null; kind: string | null; status: string | null; detail: Record<string, unknown> | null };
+
+export async function listWaLog(limit = 60): Promise<WaLogRow[]> {
+  if (isDemo) return [];
+  const { data, error } = await db().from("wa_log").select("id, created_at, direction, phone, driver_id, kind, status, detail").order("created_at", { ascending: false }).limit(limit);
+  if (error) throw new Error(error.message);
+  return data as WaLogRow[];
+}
+
+async function authHeaders(): Promise<Record<string, string>> {
+  if (isDemo) return {};
+  const { data } = await db().auth.getSession();
+  return data.session ? { Authorization: `Bearer ${data.session.access_token}` } : {};
+}
+
+export type WaStatus = { ready: boolean; env: { name: string; what: string; set: boolean }[] };
+
+export async function getWaStatus(): Promise<WaStatus> {
+  const res = await fetch("/api/whatsapp/status", { headers: await authHeaders(), cache: "no-store" });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error ?? `HTTP ${res.status}`);
+  return data as WaStatus;
+}
+
+/** Cached master switch, so Send buttons know at once whether to open WhatsApp or send automatically. */
+let waAuto = false;
+export const waAutoOn = () => waAuto;
+export async function loadWaAuto(): Promise<boolean> {
+  try {
+    waAuto = (await getWaSettings()).auto_on;
+  } catch {
+    waAuto = false; // table not created yet: stay manual
+  }
+  return waAuto;
+}
+
+/** Send a template through the server. Returns an error message, or null when sent. */
+export async function sendWa(driverId: string, send: WaSend): Promise<string | null> {
+  try {
+    const res = await fetch("/api/whatsapp/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+      body: JSON.stringify({ driver_id: driverId, send }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return res.ok ? null : (data.error ?? `HTTP ${res.status}`);
+  } catch (e) {
+    return (e as Error).message;
+  }
 }

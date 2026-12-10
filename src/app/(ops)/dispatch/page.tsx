@@ -11,7 +11,7 @@ import {
   markConfirmed,
   markSent,
   offMessage,
-  openWhatsApp,
+  deliver,
 } from "@/components/dispatch/actions";
 import { listChecks, listDrivers, listJobs, listRoutes, saveJob } from "@/lib/dispatch/data";
 import {
@@ -19,6 +19,8 @@ import {
   changedFields,
   checkKey,
   checkState,
+  jobOffSend,
+  jobSend,
   clashes,
   formatDate,
   formatTime,
@@ -243,13 +245,14 @@ function JobCard({ job, jobs, drivers, showDate, onEdit, onUpdate }: CardProps) 
 
   function send() {
     if (!driver) return;
-    openWhatsApp(driver.phone, jobMessage(job, drivers));
-    onUpdate(markSent(job));
+    void deliver(driver, jobMessage(job, drivers), jobSend(job)).then((error) => {
+      if (!error) onUpdate(markSent(job));
+    });
   }
 
   function resend() {
     if (!driver) return;
-    openWhatsApp(driver.phone, jobMessage(job, drivers));
+    void deliver(driver, jobMessage(job, drivers), jobSend(job));
   }
 
   async function copy() {
@@ -312,8 +315,10 @@ function JobCard({ job, jobs, drivers, showDate, onEdit, onUpdate }: CardProps) 
               key={item.driver_id}
               className="btn primary"
               onClick={() => {
-                if (d) openWhatsApp(d.phone, offMessage(item, drivers));
-                onUpdate(clearNotify(job, item.driver_id));
+                if (!d) return onUpdate(clearNotify(job, item.driver_id));
+                void deliver(d, offMessage(item, drivers), jobOffSend(item)).then((error) => {
+                  if (!error) onUpdate(clearNotify(job, item.driver_id));
+                });
               }}
             >
               Tell {d?.name ?? "driver"} it&apos;s off (WhatsApp)

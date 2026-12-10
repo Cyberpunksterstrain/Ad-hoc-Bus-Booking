@@ -128,4 +128,11 @@ On-the-way checks and trip counts (built 10 Dec 2026, same branch):
 - `/dispatch/trips` (menu: Trip counts): per-driver monthly counts for pay, up to today, with a per-trip breakdown and a CSV download (with BOM for Chinese names). Rules in `payCounts`: a return job is two trips; route legs count on every running day, for the driver recorded at check-in that day, else the route's current driver; routes don't count before their created_at.
 - Database: `supabase/migrations/20261210_trip_checks.sql`. NOT yet run on Supabase as of 10 Dec 2026.
 
+Automatic WhatsApp (stage 2), prepared 11 Dec 2026 and switched OFF:
+- `/dispatch/whatsapp`: master switch (`wa_settings.auto_on`), alert numbers (office staff during office hours 7 to 18, owner otherwise), setup checklist, the 7 template texts to submit to Meta (`WA_TEMPLATES` in logic.ts: job_new, job_changed, job_off, route_update, trip_on_way, trip_onboard, staff_alert; Utility, English), and the message log (`wa_log`).
+- Send buttons call `deliver()` (actions.ts): switch off = click-to-chat as before; on = POST `/api/whatsapp/send` (staff only, template-shape checked). Quick-reply payloads: `confirm|job|<id>`, `cant|…`, `onway|<date>|<checkKey>`, `late|…`, `problem|…`, `onboard|…`, `noted|…`.
+- `/api/whatsapp/webhook` (Meta, signed with WHATSAPP_APP_SECRET) handles taps and typed words (`parseWords`); anything not understood is forwarded to staff as an alert. `/api/whatsapp/tick` (Bearer CRON_SECRET, every 5 min from Supabase pg_cron) runs `tickPlan`: asks on-the-way 60 min before, alerts at 15 min, asks passengers-on-board at pickup, alerts 30 min after, alerts on jobs/routes unconfirmed after 1 hour. `wa_log.dedupe` stops repeats.
+- Server code in `src/lib/whatsapp/` uses the service-role key (server only). Vercel env names: WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN, CRON_SECRET, SUPABASE_SERVICE_ROLE_KEY (optional: WHATSAPP_API_VERSION default v23.0, WHATSAPP_TEMPLATE_LANG default en, DISPATCH_URL).
+- Webhook and timer need the live (production) address: preview links sit behind Vercel's login, so Meta can't reach them. Database: `supabase/migrations/20261211_whatsapp_auto.sql` (timer SQL is commented at the bottom). NOT yet run as of 11 Dec 2026.
+
 Tracker (owner ticks progress here): https://claude.ai/artifact/JHNM4anXuHg7mSUkCXYFvj

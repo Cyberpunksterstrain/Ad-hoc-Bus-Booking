@@ -1141,3 +1141,285 @@ export function sgMinutes(now: Date = new Date()): number {
   const d = new Date(now.getTime() + 8 * 3600_000);
   return d.getUTCHours() * 60 + d.getUTCMinutes();
 }
+
+// ---------- Automatic WhatsApp (stage 2) ----------
+// Messages a business starts must use templates that Meta has approved. Each template has fixed text with
+// {{1}}, {{2}} ... filled in per message, and quick-reply buttons whose hidden "payload" tells us which job
+// or trip the driver tapped. The texts below are what the owner submits in WhatsApp Manager, word for word.
+
+export type WaTemplate = {
+  name: string;
+  purpose: string;
+  body: string;
+  buttons: string[];
+  example: string[];
+};
+
+export const WA_TEMPLATES: WaTemplate[] = [
+  {
+    name: "job_new",
+    purpose: "A new job for a driver (sent when staff press Send).",
+    body: "New job 新工作\nDate 日期: {{1}}\nPickup time 时间: {{2}}\nPassengers 人数: {{3}}\nPickup 接: {{4}}\nDrop-off 送: {{5}}\nContact on site 联系人: {{6}}\nBus 巴士: {{7}}\nNotes: {{8}}\n\nPlease tap Got it within 1 hour to confirm. 请在1小时内按 Got it 确认。",
+    buttons: ["Got it 收到", "Can't do 不能"],
+    example: ["Fri 11 Dec 2026 (星期五)", "7:30am", "40 pax, return 5:00pm", "Changi Airport T3 https://maps.app.goo.gl/x", "Marina Bay Sands (018956)", "Mr Tan 9123 4567", "PC1234A", "-"],
+  },
+  {
+    name: "job_changed",
+    purpose: "A job the driver already has was changed.",
+    body: "JOB CHANGED 工作更改\nWhat changed 更改: {{1}}\n\nDate 日期: {{2}}\nPickup time 时间: {{3}}\nPassengers 人数: {{4}}\nPickup 接: {{5}}\nDrop-off 送: {{6}}\nContact on site 联系人: {{7}}\nBus 巴士: {{8}}\nNotes: {{9}}\n\nPlease tap Got it to confirm the change. 请按 Got it 确认。",
+    buttons: ["Got it 收到", "Can't do 不能"],
+    example: ["Pickup time 7:30am → 8:00am", "Fri 11 Dec 2026 (星期五)", "8:00am", "40 pax, one way", "Changi Airport T3", "Marina Bay Sands (018956)", "Mr Tan 9123 4567", "PC1234A", "-"],
+  },
+  {
+    name: "job_off",
+    purpose: "A job is cancelled or given to another driver.",
+    body: "JOB OFF 工作取消\nPlease do NOT go for this job 请不要去: {{1}}\nReason: {{2}}\n\nPlease tap Noted. 请按 Noted。",
+    buttons: ["Noted 知道了"],
+    example: ["Fri 11 Dec 2026 7:30am, Changi Airport T3", "Cancelled by the customer"],
+  },
+  {
+    name: "route_update",
+    purpose: "A fixed route is new or changed for the driver.",
+    body: "Fixed route 固定路线: {{1}}\nDays 日子: {{2}}\nTimes and stops 时间和站: {{3}}\nBus 巴士: {{4}}\nWhat changed 更改: {{5}}\n\nPlease tap Got it to confirm. 请按 Got it 确认。",
+    buttons: ["Got it 收到", "Can't do 不能"],
+    example: ["ABC factory staff run", "Mon to Fri", "6:45am Jurong East MRT → ABC factory; 5:30pm ABC factory → Jurong East MRT", "PC5678B", "New route"],
+  },
+  {
+    name: "trip_on_way",
+    purpose: "Sent 60 minutes before pickup: is the driver on the way?",
+    body: "Pickup at {{1}} today 今天, {{2}}.\nAre you on the way? 您出发了吗？\n\nTrip: {{3}}",
+    buttons: ["On my way 出发了", "Running late 会迟到", "Problem 有问题"],
+    example: ["7:30am", "Changi Airport T3", "Changi Airport T3 → Marina Bay Sands"],
+  },
+  {
+    name: "trip_onboard",
+    purpose: "Sent at pickup time: tap when passengers are on board.",
+    body: "Pickup time {{1}} at {{2}}.\nPlease tap when the passengers are on board. 乘客上车后请按。",
+    buttons: ["Passengers on board 已上车", "Problem 有问题"],
+    example: ["7:30am", "Changi Airport T3"],
+  },
+  {
+    name: "staff_alert",
+    purpose: "Alert to office staff (7am to 6pm) or the owner (other times).",
+    body: "Goh Transport dispatch alert: {{1}}\n\nOpen the board: {{2}}",
+    buttons: [],
+    example: ["Tan Ah Huat has not confirmed the 7:30am Changi job sent 1 hour ago.", "https://example.com/dispatch"],
+  },
+];
+
+/** A template parameter: one line, no tabs or long runs of spaces (Meta's rules), never empty. */
+export function waParam(v: string | number | null | undefined, max = 600): string {
+  const s = String(v ?? "")
+    .replace(/[*_~]/g, "")
+    .replace(/\s*\n+\s*/g, " · ")
+    .replace(/\t/g, " ")
+    .replace(/ {2,}/g, " ")
+    .trim();
+  if (!s) return "-";
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/** What one template message needs: template name, the {{n}} values in order, one payload per button. */
+export type WaSend = { template: string; params: string[]; payloads: string[]; kind: string; ref: string };
+
+function jobParams(job: Job): string[] {
+  const back =
+    job.trip_type === "return" && job.return_time
+      ? `, return ${formatTime(job.return_time)}`
+      : job.trip_type === "charter" && job.return_time
+        ? `, until ${formatTime(job.return_time)}`
+        : "";
+  const pax = [job.pax ? `${job.pax} pax` : "", back ? "" : tripLabel(job.trip_type).toLowerCase()].filter(Boolean).join(", ");
+  const pick = `${place(job.pickup_name, job.pickup_address, job.pickup_postal)} ${mapsLink(job.pickup_postal, job.pickup_address, job.pickup_name)}`;
+  const drop =
+    job.dropoff_name || job.dropoff_address || job.dropoff_postal
+      ? `${place(job.dropoff_name, job.dropoff_address, job.dropoff_postal)} ${mapsLink(job.dropoff_postal, job.dropoff_address, job.dropoff_name)}`
+      : "";
+  return [
+    waParam(`${formatDate(job.job_date)} (${weekdayZh(job.job_date)})`),
+    waParam(formatTime(job.pickup_time)),
+    waParam(back ? `${pax}${back}`.replace(/^, /, "") : pax),
+    waParam(pick),
+    waParam(drop),
+    waParam([job.contact_name, prettyPhone(job.contact_phone)].filter(Boolean).join(" ")),
+    waParam(job.bus),
+    waParam([job.customer ? `Customer: ${job.customer}` : "", job.notes].filter(Boolean).join(". ")),
+  ];
+}
+
+/** The template for sending a job (new, or changed if the same driver already had it). */
+export function jobSend(job: Job): WaSend {
+  const changes = job.sent_snapshot && job.sent_snapshot.driver_id === job.driver_id ? changedFields(job, job.sent_snapshot) : [];
+  const payloads = [`confirm|job|${job.id}`, `cant|job|${job.id}`];
+  if (!changes.length) return { template: "job_new", params: jobParams(job), payloads, kind: "job", ref: job.id };
+  const what = changes.map((k) => `${FIELD_LABEL[k]} ${showValue(k, job.sent_snapshot![k])} → ${showValue(k, job[k])}`).join("; ");
+  return { template: "job_changed", params: [waParam(what), ...jobParams(job)], payloads, kind: "job", ref: job.id };
+}
+
+export function jobOffSend(item: NotifyItem): WaSend {
+  const s = item.snapshot;
+  return {
+    template: "job_off",
+    params: [
+      waParam(`${formatDate(s.job_date)} ${formatTime(s.pickup_time)}, ${place(s.pickup_name, s.pickup_address, s.pickup_postal)}`),
+      waParam(item.kind === "cancelled" ? "The job is cancelled" : "The job was given to another driver"),
+    ],
+    payloads: [`noted|job|${s.job_date}`],
+    kind: "job_off",
+    ref: `${s.job_date}:${s.pickup_time}`,
+  };
+}
+
+export function routeSend(r: Route): WaSend {
+  const legs = r.legs
+    .filter((l) => l.time)
+    .map((l) => `${formatTime(l.time)} ${l.stops.map((s) => s.name || s.postal).filter(Boolean).join(" → ")}`)
+    .join("; ");
+  const changes = r.sent_snapshot && r.sent_snapshot.driver_id === r.driver_id ? routeChanges(r, r.sent_snapshot) : [];
+  return {
+    template: "route_update",
+    params: [waParam(r.name), waParam(formatDays(r.days)), waParam(legs), waParam(r.bus), waParam(changes.length ? changes.join("; ") : "New route")],
+    payloads: [`confirm|route|${r.id}`, `cant|route|${r.id}`],
+    kind: "route",
+    ref: r.id,
+  };
+}
+
+export function onWaySend(trip: Trip, date: string): WaSend {
+  const key = checkKey(trip, date);
+  const from = trip.stops[0]?.label ?? "the pickup";
+  const to = trip.stops.length > 1 ? ` → ${trip.stops[trip.stops.length - 1].label}` : "";
+  return {
+    template: "trip_on_way",
+    params: [waParam(minutesLabel(trip.start)), waParam(from), waParam(`${from}${to} (${trip.title})`)],
+    payloads: [`onway|${date}|${key}`, `late|${date}|${key}`, `problem|${date}|${key}`],
+    kind: "ask_onway",
+    ref: key,
+  };
+}
+
+export function onboardSend(trip: Trip, date: string): WaSend {
+  const key = checkKey(trip, date);
+  return {
+    template: "trip_onboard",
+    params: [waParam(minutesLabel(trip.start)), waParam(trip.stops[0]?.label ?? "the pickup")],
+    payloads: [`onboard|${date}|${key}`, `problem|${date}|${key}`],
+    kind: "ask_onboard",
+    ref: key,
+  };
+}
+
+export type WaSettings = {
+  auto_on: boolean;
+  day_start: number; // hour, Singapore time
+  day_end: number;
+  owner_phone: string | null;
+  ops_phones: string[];
+};
+
+/** Owner's rule: alerts go to office staff from 7am to 6pm, to the owner at other times. */
+export function alertPhones(s: WaSettings, now: Date = new Date()): string[] {
+  const hour = Math.floor(sgMinutes(now) / 60);
+  const day = hour >= s.day_start && hour < s.day_end;
+  const ops = s.ops_phones.map(waNumber).filter(Boolean);
+  const owner = waNumber(s.owner_phone);
+  const list = day && ops.length ? ops : owner ? [owner] : ops;
+  return [...new Set(list)];
+}
+
+/** A driver's reply: a button tap (payload) or typed words. */
+export type WaReply =
+  | { action: "confirm" | "cant" | "noted"; target: "job" | "route"; id: string }
+  | { action: "onway" | "late" | "problem" | "onboard"; date: string; key: string }
+  | { action: "text"; words: "onway" | "onboard" | "ok" | "late" | null };
+
+export function parsePayload(payload: string): WaReply | null {
+  const [action, a, ...rest] = payload.split("|");
+  const b = rest.join("|");
+  if ((action === "confirm" || action === "cant" || action === "noted") && (a === "job" || a === "route") && b) return { action, target: a, id: b };
+  if ((action === "onway" || action === "late" || action === "problem" || action === "onboard") && /^\d{4}-\d{2}-\d{2}$/.test(a) && b) return { action, date: a, key: b };
+  return null;
+}
+
+/** Typed replies, for drivers who answer in words instead of tapping. */
+export function parseWords(text: string): WaReply {
+  const t = text.trim().toLowerCase();
+  if (/^(on ?(the|my)? ?way|otw|omw|出发了?|在路上)\b/.test(t)) return { action: "text", words: "onway" };
+  if (/^(on ?board|passengers? on ?board|pax on ?board|已?上车)/.test(t)) return { action: "text", words: "onboard" };
+  if (/^(late|running late|会?迟到)/.test(t)) return { action: "text", words: "late" };
+  if (/^(ok|okay|got it|noted|收到|好|confirm(ed)?)\b/.test(t) || /^(ok|收到|好)$/.test(t)) return { action: "text", words: "ok" };
+  return { action: "text", words: null };
+}
+
+export type TickAction =
+  | { type: "send"; driver_id: string; send: WaSend; dedupe: string }
+  | { type: "alert"; text: string; dedupe: string };
+
+/**
+ * What the 5-minute timer should do now. `done` holds the dedupe keys already handled, so nothing goes twice.
+ * Trips are today's (jobs and fixed-route legs); `upcoming` are jobs sent but not yet confirmed.
+ */
+export function tickPlan(input: {
+  date: string;
+  nowMinutes: number;
+  now: Date;
+  trips: Trip[];
+  checks: TripCheck[];
+  drivers: Driver[];
+  upcoming: Job[];
+  routes: Route[];
+  done: Set<string>;
+}): TickAction[] {
+  const { date, nowMinutes, now, trips, checks, drivers, upcoming, routes, done } = input;
+  const out: TickAction[] = [];
+  const name = (id: string | null) => drivers.find((d) => d.id === id)?.name ?? "No driver";
+  const byKey = new Map(checks.map((c) => [c.key, c]));
+  const push = (a: TickAction) => {
+    if (!done.has(a.dedupe)) out.push(a);
+  };
+  for (const t of trips) {
+    if (t.cancelled) continue;
+    const key = checkKey(t, date);
+    const c = byKey.get(key);
+    const toGo = t.start - nowMinutes;
+    const where = `${minutesLabel(t.start)} pickup at ${t.stops[0]?.label ?? "?"} (${t.title})`;
+    if (!t.driver_id) {
+      if (toGo <= ON_WAY_CHECK_MINUTES && toGo > -30) push({ type: "alert", text: `No driver for the ${where}.`, dedupe: `nodriver:${key}` });
+      continue;
+    }
+    if (c?.onboard_at) continue;
+    if (!c?.on_way_at) {
+      if (toGo <= ON_WAY_CHECK_MINUTES && toGo > 0) push({ type: "send", driver_id: t.driver_id, send: onWaySend(t, date), dedupe: `ask_onway:${key}` });
+      if (toGo <= 15 && toGo > -60) push({ type: "alert", text: `${name(t.driver_id)} has not said they are on the way for the ${where}.`, dedupe: `alert_onway:${key}` });
+    } else {
+      if (toGo <= 0 && toGo > -60) push({ type: "send", driver_id: t.driver_id, send: onboardSend(t, date), dedupe: `ask_onboard:${key}` });
+      if (toGo <= -30 && toGo > -120) push({ type: "alert", text: `No "passengers on board" from ${name(t.driver_id)} for the ${where}.`, dedupe: `alert_onboard:${key}` });
+    }
+  }
+  const hourAgo = now.getTime() - CONFIRM_WITHIN_MINUTES * 60_000;
+  for (const j of upcoming) {
+    if (j.cancelled_at || !j.sent_at || j.confirmed_at || !j.driver_id) continue;
+    if (new Date(j.sent_at).getTime() > hourAgo) continue;
+    push({
+      type: "alert",
+      text: `${name(j.driver_id)} has not confirmed the ${formatDate(j.job_date)} ${formatTime(j.pickup_time)} job (${j.pickup_name || j.pickup_postal || "pickup"}) sent over an hour ago.`,
+      dedupe: `unconfirmed:job:${j.id}:${j.sent_at}`,
+    });
+  }
+  for (const r of routes) {
+    if (!r.active || !r.sent_at || r.confirmed_at || !r.driver_id) continue;
+    if (new Date(r.sent_at).getTime() > hourAgo) continue;
+    push({ type: "alert", text: `${name(r.driver_id)} has not confirmed the fixed route "${r.name}" sent over an hour ago.`, dedupe: `unconfirmed:route:${r.id}:${r.sent_at}` });
+  }
+  return out;
+}
+
+export function routeOffSend(item: RouteNotify): WaSend {
+  return {
+    template: "job_off",
+    params: [waParam(`Fixed route ${item.snapshot.name}`), waParam("The route is stopped or given to another driver")],
+    payloads: [`noted|route|${item.snapshot.name.slice(0, 60)}`],
+    kind: "route_off",
+    ref: item.snapshot.name,
+  };
+}

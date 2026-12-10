@@ -292,3 +292,19 @@ label.check input { width: 18px; height: 18px; accent-color: var(--green); }
 /* ---------- Buses: tick boxes ---------- */
 .list .tick { width: 36px; padding-right: 0; }
 .list .tick input { width: 18px; height: 18px; accent-color: var(--green); cursor: pointer; }
+
+/* ---------- WhatsApp page ---------- */
+.checklist { margin: 0; padding-left: 0; list-style: none; display: grid; gap: 10px; }
+.checklist > li { padding-left: 30px; position: relative; line-height: 1.5; }
+.checklist > li::before { content: ""; position: absolute; left: 0; top: 2px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line-strong); }
+.checklist > li.done::before { background: var(--green); border-color: var(--green); }
+.checklist > li.done::after { content: ""; position: absolute; left: 6px; top: 6px; width: 5px; height: 9px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.checklist ul { margin: 6px 0 0; padding-left: 18px; }
+.checklist code, .tpl-samples code { font-size: 0.88em; background: #f1efe8; padding: 1px 5px; border-radius: 4px; }
+.templates { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); margin-bottom: 24px; }
+.template { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.tpl-name { font-weight: 700; font-size: 1rem; margin-right: auto; }
+.tpl-body { white-space: pre-wrap; font: inherit; font-size: 0.92rem; background: #fbfaf7; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 8px; }
+.tpl-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 8px; font-size: 0.92rem; }
+.tpl-samples { margin: 8px 0 0; padding-left: 0; list-style: none; display: grid; gap: 4px; font-size: 0.9rem; }
+.template details summary { cursor: pointer; color: var(--green); font-weight: 600; font-size: 0.92rem; }

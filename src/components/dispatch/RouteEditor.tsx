@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { deleteRoute, saveRoute, type RouteInput } from "@/lib/dispatch/data";
+import { deleteRoute, saveRoute, sendWa, waAutoOn, type RouteInput } from "@/lib/dispatch/data";
 import {
   buildRouteMessage,
+  routeSend,
   emptyRoute,
   emptyStop,
   formatDate,
@@ -173,6 +174,24 @@ export default function RouteEditor({ route, drivers, allRoutes, onClose, onSave
       ...(route ?? { active: true, sent_at: null, sent_snapshot: null, confirmed_at: null, notify_queue: [] }),
       ...cleaned(),
     });
+    if (send && driver && waAutoOn()) {
+      setBusy(true);
+      try {
+        const saved = await saveRoute(input);
+        const error = await sendWa(driver.id, routeSend(saved));
+        if (error) {
+          setError(`Saved, but couldn't send automatically: ${error}. Use "Copy message" on the Routes page and send it by hand.`);
+          setBusy(false);
+          return;
+        }
+        await saveRoute(routeMarkSent(saved));
+        onSaved();
+      } catch (e) {
+        setError(`Couldn't save: ${(e as Error).message}`);
+        setBusy(false);
+      }
+      return;
+    }
     let toSave = input;
     if (send && driver) {
       const msgRoute = { ...(input as Route), id: route?.id ?? "new" };
