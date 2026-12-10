@@ -4,7 +4,7 @@
 // On a computer without Supabase keys it falls back to a demo that keeps data in this browser only.
 
 import { createClient } from "@/lib/supabase/client";
-import { addDays, sgToday, type Bus, type Driver, type Job, type LatLng, type Route } from "./logic";
+import { addDays, sgToday, type Bus, type Driver, type Job, type LatLng, type Route, type TripCheck } from "./logic";
 
 export const isDemo = !process.env.SUPABASE_BROWSER_URL || !process.env.SUPABASE_BROWSER_KEY;
 
@@ -370,4 +370,29 @@ export async function lookupPlace(key: string, postal: string | null, text: stri
   const place: Place = { key, ...found };
   await savePlace(place);
   return place;
+}
+
+// ---------- Trip check-ins ----------
+
+const DEMO_CHECKS = "dispatch-demo-checks";
+
+export async function listChecks(from: string, to: string): Promise<TripCheck[]> {
+  if (isDemo) return demoRead<TripCheck[]>(DEMO_CHECKS, () => []).filter((c) => c.run_date >= from && c.run_date <= to);
+  const { data, error } = await db()
+    .from("trip_checks")
+    .select("key, run_date, driver_id, on_way_at, onboard_at")
+    .gte("run_date", from)
+    .lte("run_date", to);
+  if (error) throw new Error(error.message);
+  return data as TripCheck[];
+}
+
+export async function saveCheck(c: TripCheck): Promise<void> {
+  if (isDemo) {
+    const all = demoRead<TripCheck[]>(DEMO_CHECKS, () => []);
+    demoWrite(DEMO_CHECKS, [...all.filter((x) => x.key !== c.key), c]);
+    return;
+  }
+  const { error } = await db().from("trip_checks").upsert({ ...c, updated_at: new Date().toISOString() });
+  if (error) throw new Error(error.message);
 }

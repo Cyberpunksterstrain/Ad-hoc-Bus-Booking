@@ -265,3 +265,15 @@ body.ops:has(.wrap.full) { display: flex; flex-direction: column; height: 100dvh
   .mapmain { order: -1; }
   .mapside { border-right: 0; border-top: 1px solid var(--line); overflow: visible; }
 }
+
+/* ---------- Trip counts ---------- */
+.month-pick { border: 1px solid var(--line-strong); border-radius: 999px; padding: 6px 14px; background: var(--paper); min-height: 40px; font-size: 16px; }
+.counts-table td:not(:first-child), .counts-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
+.counts-table td .btn.link { color: var(--ink); text-decoration: none; font-weight: 600; padding: 0; text-align: left; white-space: normal; }
+.counts-table td .btn.link:hover { color: var(--green); }
+.counts-table tr.total td { font-weight: 700; background: #fbfaf7; }
+.counts-table tr.detail td { text-align: left; background: #fbfaf7; }
+.trip-lines { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 0.92rem; }
+.trip-lines li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+.trip-lines .t { color: var(--muted); min-width: 190px; font-variant-numeric: tabular-nums; }
+.job.check { padding-top: 12px; padding-bottom: 12px; }

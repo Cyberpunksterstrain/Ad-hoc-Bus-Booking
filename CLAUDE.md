@@ -123,4 +123,9 @@ Fixed routes and map (built 7 Dec 2026, same branch):
 - Leaflet map: React must never set className on the box Leaflet draws into (it wipes Leaflet's classes), see `BusMap.tsx`.
 - Database: `supabase/migrations/20261207_routes_buses_map.sql` (buses, routes, places). NOT yet run on Supabase as of 7 Dec 2026.
 
+On-the-way checks and trip counts (built 10 Dec 2026, same branch):
+- Board (Today) has an "On-the-way checks" list: each trip (job or route leg) turns red 60 min before pickup until staff tap "Driver is on the way", then "Passengers on board". "Ask on WhatsApp" opens a prefilled English + Chinese question. Same buttons in the map's bus panel. Stored in `trip_checks` (one row per trip per day, key from `checkKey`). Manual until stage 2 automatic WhatsApp replaces the taps.
+- `/dispatch/trips` (menu: Trip counts): per-driver monthly counts for pay, up to today, with a per-trip breakdown and a CSV download (with BOM for Chinese names). Rules in `payCounts`: a return job is two trips; route legs count on every running day, for the driver recorded at check-in that day, else the route's current driver; routes don't count before their created_at.
+- Database: `supabase/migrations/20261210_trip_checks.sql`. NOT yet run on Supabase as of 10 Dec 2026.
+
 Tracker (owner ticks progress here): https://claude.ai/artifact/JHNM4anXuHg7mSUkCXYFvj

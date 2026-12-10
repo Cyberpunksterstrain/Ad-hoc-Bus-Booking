@@ -59,6 +59,7 @@ export default function Shell({ children, full = false }: { children: React.Reac
     { href: "/dispatch/routes", label: "Routes" },
     { href: "/dispatch/drivers", label: "Drivers" },
     { href: "/dispatch/buses", label: "Buses" },
+    { href: "/dispatch/trips", label: "Trip counts" },
   ];
 
   return (

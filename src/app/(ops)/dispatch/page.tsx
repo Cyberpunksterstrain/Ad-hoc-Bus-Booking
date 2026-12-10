@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Shell from "@/components/dispatch/Shell";
 import JobEditor from "@/components/dispatch/JobEditor";
+import TripChecks from "@/components/dispatch/TripChecks";
 import {
   clearNotify,
   jobMessage,
@@ -12,10 +13,12 @@ import {
   offMessage,
   openWhatsApp,
 } from "@/components/dispatch/actions";
-import { listDrivers, listJobs, listRoutes, saveJob } from "@/lib/dispatch/data";
+import { listChecks, listDrivers, listJobs, listRoutes, saveJob } from "@/lib/dispatch/data";
 import {
   addDays,
   changedFields,
+  checkKey,
+  checkState,
   clashes,
   formatDate,
   formatTime,
@@ -23,13 +26,16 @@ import {
   prettyPhone,
   relativeDay,
   routeState,
+  sgMinutes,
   sgToday,
+  tripsForDate,
   tripLabel,
   waNumber,
   type Driver,
   type Job,
   type Route,
   type Tone,
+  type TripCheck,
 } from "@/lib/dispatch/logic";
 
 export default function BoardPage() {
@@ -48,6 +54,7 @@ function Board() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
+  const [checks, setChecks] = useState<TripCheck[]>([]);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState<Job | "new" | null>(null);
@@ -58,16 +65,22 @@ function Board() {
 
   const load = useCallback(async () => {
     try {
-      const [j, d, r] = await Promise.all([listJobs(from, to), listDrivers(), listRoutes().catch(() => [] as Route[])]);
+      const [j, d, r, c] = await Promise.all([
+        listJobs(from, to),
+        listDrivers(),
+        listRoutes().catch(() => [] as Route[]),
+        listChecks(today, today).catch(() => [] as TripCheck[]),
+      ]);
       setJobs(j);
       setDrivers(d);
       setRoutes(r);
+      setChecks(c);
       setError("");
     } catch (e) {
       setError(`Couldn't load the board: ${(e as Error).message}`);
     }
     setLoaded(true);
-  }, [from, to]);
+  }, [from, to, today]);
 
   useEffect(() => {
     const first = setTimeout(load, 0);
@@ -101,6 +114,10 @@ function Board() {
     .sort((a, b) => (a.job_date + a.pickup_time).localeCompare(b.job_date + b.pickup_time));
 
   const routesRed = routes.filter((r) => (r.active || r.notify_queue.length) && routeState(r, now).tone === "red").length;
+  const nowMins = sgMinutes(now);
+  const todayTrips = tripsForDate(today, jobs, routes, drivers, now);
+  const checkByKey = new Map(checks.map((c) => [c.key, c]));
+  const checkNow = todayTrips.filter((t) => !t.cancelled && checkState(t, checkByKey.get(checkKey(t, today)), nowMins).tone === "red").length;
   const tally = (tone: Tone) => dayJobs.filter((j) => jobState(j, now).tone === tone).length;
   const rel = relativeDay(day);
 
@@ -166,7 +183,19 @@ function Board() {
           <b>{dayJobs.filter((j) => !j.cancelled_at).length}</b>
           <span>Jobs this day</span>
         </div>
+        {day === today && (
+          <div className="count red">
+            <b>{checkNow}</b>
+            <span>On-the-way checks due</span>
+          </div>
+        )}
       </div>
+
+      {day === today && loaded && (
+        <TripChecks date={today} trips={todayTrips} checks={checks} drivers={drivers} nowMinutes={nowMins} onSaved={load} />
+      )}
+
+      {day === today && <h2 className="section-title">Ad-hoc jobs today</h2>}
 
       {!loaded ? (
         <p className="empty">Loading…</p>

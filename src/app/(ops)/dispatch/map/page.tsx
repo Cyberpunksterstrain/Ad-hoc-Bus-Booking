@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Shell from "@/components/dispatch/Shell";
 import BusMap, { esc, type MapMarker } from "@/components/dispatch/BusMap";
-import { listBuses, listDrivers, listJobs, listPlaces, listRoutes, lookupPlace, savePlace, type Place } from "@/lib/dispatch/data";
+import { CheckButtons } from "@/components/dispatch/TripChecks";
+import { listBuses, listChecks, listDrivers, listJobs, listPlaces, listRoutes, lookupPlace, savePlace, type Place } from "@/lib/dispatch/data";
 import {
   addDays,
   busPositions,
@@ -15,6 +16,8 @@ import {
   relativeDay,
   sgToday,
   timedStops,
+  checkKey,
+  checkState,
   tripsForDate,
   waNumber,
   type Bus,
@@ -24,6 +27,7 @@ import {
   type LatLng,
   type Route,
   type Trip,
+  type TripCheck,
 } from "@/lib/dispatch/logic";
 
 export default function MapPage() {
@@ -52,6 +56,7 @@ function CommandMap() {
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [buses, setBuses] = useState<Bus[]>([]);
   const [places, setPlaces] = useState<Place[]>([]);
+  const [checks, setChecks] = useState<TripCheck[]>([]);
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -83,7 +88,15 @@ function CommandMap() {
 
   const load = useCallback(async () => {
     try {
-      const [j, r, d, b, p] = await Promise.all([listJobs(date, date), listRoutes(), listDrivers(), listBuses(), listPlaces()]);
+      const [j, r, d, b, p, c] = await Promise.all([
+        listJobs(date, date),
+        listRoutes(),
+        listDrivers(),
+        listBuses(),
+        listPlaces(),
+        listChecks(date, date).catch(() => [] as TripCheck[]),
+      ]);
+      setChecks(c);
       setJobs(j);
       setRoutes(r);
       setDrivers(d);
@@ -226,7 +239,16 @@ function CommandMap() {
           </p>
         )}
 
-        {sel && <BusDetail pos={sel} driver={drivers.find((d) => d.id === sel.driver_id)} places={placeMap} mins={mins} onClose={() => setSelected(null)} />}
+        {sel && (
+          <BusDetail
+            pos={sel}
+            driver={drivers.find((d) => d.id === sel.driver_id)}
+            places={placeMap}
+            mins={mins}
+            onClose={() => setSelected(null)}
+            checks={{ date, today: date === today, byKey: new Map(checks.map((c) => [c.key, c])), drivers, onSaved: load }}
+          />
+        )}
 
         {finding > 0 && <p className="note">Finding {finding} place{finding === 1 ? "" : "s"} on the map…</p>}
 
@@ -352,7 +374,9 @@ function tooltipHtml(p: BusPosition, driver: string): string {
   return `<b>${esc(p.plate)}</b>${driver ? ` · ${esc(driver)}` : ""}<div>${esc(p.state)}</div>${trips}<div class="muted">Click for details</div>`;
 }
 
-function BusDetail({ pos, driver, places, mins, onClose }: { pos: BusPosition; driver: Driver | undefined; places: Map<string, LatLng>; mins: number; onClose: () => void }) {
+type Checks = { date: string; today: boolean; byKey: Map<string, TripCheck>; drivers: Driver[]; onSaved: () => void };
+
+function BusDetail({ pos, driver, places, mins, onClose, checks }: { pos: BusPosition; driver: Driver | undefined; places: Map<string, LatLng>; mins: number; onClose: () => void; checks: Checks }) {
   return (
     <section className="busdetail" aria-label={`Bus ${pos.plate}`}>
       <div className="head">
@@ -377,15 +401,18 @@ function BusDetail({ pos, driver, places, mins, onClose }: { pos: BusPosition; d
       )}
       {pos.trips.length === 0 && <p className="note" style={{ marginTop: 8 }}>No trips this day.</p>}
       {pos.trips.map((t) => (
-        <TripItem key={`${t.kind}-${t.id}-${t.start}`} trip={t} places={places} mins={mins} />
+        <TripItem key={`${t.kind}-${t.id}-${t.start}`} trip={t} places={places} mins={mins} checks={checks} />
       ))}
       {pos.missing.length > 0 && <p className="warn">Not found on the map yet: {pos.missing.join(", ")}</p>}
     </section>
   );
 }
 
-function TripItem({ trip, places, mins }: { trip: Trip; places: Map<string, LatLng>; mins: number }) {
+function TripItem({ trip, places, mins, checks }: { trip: Trip; places: Map<string, LatLng>; mins: number; checks: Checks }) {
   const stops = timedStops(trip, places);
+  const check = checks.byKey.get(checkKey(trip, checks.date));
+  // Check-ins only make sense for today, against the real clock.
+  const state = checks.today ? checkState(trip, check, sgMinutes()) : null;
   const end = stops[stops.length - 1]?.at ?? trip.start;
   const now = mins >= trip.start && mins <= end;
   return (
@@ -406,6 +433,20 @@ function TripItem({ trip, places, mins }: { trip: Trip; places: Map<string, LatL
           </li>
         ))}
       </ol>
+      {state && (
+        <>
+          <span className={`pill ${state.tone}`}>{state.label}</span>
+          <CheckButtons
+            trip={trip}
+            date={checks.date}
+            check={check}
+            driver={checks.drivers.find((d) => d.id === trip.driver_id)}
+            state={state}
+            onSaved={checks.onSaved}
+            small
+          />
+        </>
+      )}
     </div>
   );
 }

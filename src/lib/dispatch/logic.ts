@@ -567,6 +567,7 @@ export type Route = RouteDetails & {
   sent_snapshot: RouteSnapshot | null;
   confirmed_at: string | null;
   notify_queue: RouteNotify[];
+  created_at?: string;
 };
 
 export const ROUTE_KEYS: (keyof RouteDetails)[] = [
@@ -1031,4 +1032,112 @@ export function driverRouteTimes(driverId: string | null, date: string, routes: 
         .filter((l) => l.time)
         .map((l) => ({ time: l.time, label: `${r.name}: ${l.stops.filter((s) => s.name || s.postal).map((s) => s.name || s.postal).join(" → ")}` })),
     );
+}
+
+// ---------- Trip check-ins: "on the way" and "passengers on board" ----------
+
+/** Rule from the owner: ask "are you on the way?" 60 minutes before pickup. */
+export const ON_WAY_CHECK_MINUTES = 60;
+
+export type TripCheck = {
+  key: string;
+  run_date: string;
+  driver_id: string | null;
+  on_way_at: string | null;
+  onboard_at: string | null;
+};
+
+/** One key per trip per day. Return and charter legs of a job have their own start time, so their own key. */
+export function checkKey(trip: Pick<Trip, "kind" | "id" | "start">, date: string): string {
+  return trip.kind === "route" ? `route:${trip.id}:${date}` : `job:${trip.id}:${trip.start}`;
+}
+
+export type CheckState = {
+  key: "later" | "due" | "on_way" | "late" | "waiting_pax" | "onboard" | "missed";
+  tone: Tone;
+  label: string;
+};
+
+/**
+ * Where a trip stands for check-ins at `now` (minutes after midnight) on its date.
+ * dayOffset: 0 = the trip is today, negative = an earlier day, positive = a later day.
+ */
+export function checkState(trip: Pick<Trip, "start">, check: TripCheck | undefined, nowMinutes: number, dayOffset = 0): CheckState {
+  if (check?.onboard_at) return { key: "onboard", tone: "green", label: `Passengers on board ${formatClock(check.onboard_at)}` };
+  const now = nowMinutes + dayOffset * -1440; // minutes relative to the trip's own midnight
+  const toGo = trip.start - now;
+  if (check?.on_way_at) {
+    if (toGo > 0) return { key: "on_way", tone: "green", label: `On the way since ${formatClock(check.on_way_at)}` };
+    if (-toGo <= 120) return { key: "waiting_pax", tone: "amber", label: "Pickup time. Waiting for passengers on board" };
+    return { key: "missed", tone: "grey", label: "On the way, but no passengers-on-board tap" };
+  }
+  if (toGo > ON_WAY_CHECK_MINUTES) return { key: "later", tone: "grey", label: `On-the-way check at ${minutesLabel(trip.start - ON_WAY_CHECK_MINUTES)}` };
+  if (toGo > 0) return { key: "due", tone: "red", label: `Pickup in ${toGo} min. Check the driver is on the way` };
+  if (-toGo <= 120) return { key: "late", tone: "red", label: `Pickup was ${-toGo} min ago. Driver not confirmed on the way` };
+  return { key: "missed", tone: "grey", label: "No check recorded" };
+}
+
+// ---------- Trip counts for driver pay ----------
+
+export type PayRow = {
+  driver_id: string;
+  jobs: number; // ad-hoc jobs (a return job counts once)
+  jobTrips: number; // ad-hoc trips driven (a return job counts twice)
+  routeRuns: number; // fixed-route trips (each leg on each day)
+  onboard: number; // trips with "passengers on board" recorded
+  days: number; // days with at least one trip
+};
+
+/** Every day in a month "YYYY-MM", up to and including `lastDay`. */
+export function monthDays(month: string, lastDay?: string): string[] {
+  const out: string[] = [];
+  for (let d = `${month}-01`; d.startsWith(month); d = addDays(d, 1)) {
+    if (lastDay && d > lastDay) break;
+    out.push(d);
+  }
+  return out;
+}
+
+/**
+ * Trips per driver for a month. Jobs count on their date (up to `upTo`) for the driver on the job.
+ * Fixed-route trips count on every day the route ran up to `upTo`: for the driver recorded at check-in that day,
+ * otherwise the route's driver now.
+ */
+export function payCounts(month: string, jobs: Job[], routes: Route[], checks: TripCheck[], upTo: string): PayRow[] {
+  const rows = new Map<string, PayRow & { dayset: Set<string> }>();
+  const row = (id: string) => {
+    if (!rows.has(id)) rows.set(id, { driver_id: id, jobs: 0, jobTrips: 0, routeRuns: 0, onboard: 0, days: 0, dayset: new Set() });
+    return rows.get(id)!;
+  };
+  const byKey = new Map(checks.map((c) => [c.key, c]));
+  for (const j of jobs) {
+    if (!j.job_date.startsWith(month) || j.job_date > upTo || j.cancelled_at || !j.driver_id) continue;
+    const r = row(j.driver_id);
+    r.jobs++;
+    r.jobTrips += j.trip_type === "return" && j.return_time ? 2 : 1;
+    r.dayset.add(j.job_date);
+  }
+  for (const date of monthDays(month, upTo)) {
+    for (const rt of routes) {
+      if (!routeRunsOn(rt, date)) continue;
+      if (rt.created_at && date < sgToday(new Date(rt.created_at))) continue; // not on the system yet
+      rt.legs.forEach((leg, i) => {
+        if (!leg.time) return;
+        const check = byKey.get(`route:${rt.id}#${i}:${date}`);
+        const driver = check?.driver_id ?? rt.driver_id;
+        if (!driver) return;
+        const r = row(driver);
+        r.routeRuns++;
+        r.dayset.add(date);
+      });
+    }
+  }
+  for (const c of checks) if (c.run_date.startsWith(month) && c.onboard_at && c.driver_id) row(c.driver_id).onboard++;
+  return [...rows.values()].map(({ dayset, ...r }) => ({ ...r, days: dayset.size }));
+}
+
+/** Minutes after midnight, Singapore time. */
+export function sgMinutes(now: Date = new Date()): number {
+  const d = new Date(now.getTime() + 8 * 3600_000);
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
 }
