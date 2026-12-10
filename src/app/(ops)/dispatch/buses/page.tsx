@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Shell from "@/components/dispatch/Shell";
-import { addBuses, listBuses, listDrivers, saveBus } from "@/lib/dispatch/data";
+import { addBuses, deleteBuses, listBuses, listDrivers, saveBus } from "@/lib/dispatch/data";
 import { normPlate, type Bus, type Driver } from "@/lib/dispatch/logic";
 
 export default function BusesPage() {
@@ -56,6 +56,8 @@ function Buses() {
   const [pasteNote, setPasteNote] = useState("");
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [deleteNote, setDeleteNote] = useState("");
 
   const load = useCallback(async () => {
     try {
@@ -112,6 +114,30 @@ function Buses() {
       setError(`Couldn't save: ${(e as Error).message}`);
     }
     setBusy(false);
+  }
+
+  async function remove(list: Bus[]) {
+    if (!list.length) return;
+    const what = list.length === 1 ? list[0].plate : `these ${list.length} buses`;
+    if (!window.confirm(`Delete ${what} from the Buses list? This can't be undone. Drivers, routes and jobs keep the plate number written on them.`)) return;
+    setBusy(true);
+    try {
+      await deleteBuses(list.map((b) => b.id));
+      setPicked(new Set());
+      setEditing(null);
+      setDeleteNote(`Deleted ${list.length === 1 ? list[0].plate : `${list.length} buses`}.`);
+      await load();
+    } catch (e) {
+      setError(`Couldn't delete: ${(e as Error).message}`);
+    }
+    setBusy(false);
+  }
+
+  function pick(id: string, on: boolean) {
+    const next = new Set(picked);
+    if (on) next.add(id);
+    else next.delete(id);
+    setPicked(next);
   }
 
   async function toggle(b: Bus) {
@@ -220,8 +246,24 @@ function Buses() {
         </fieldset>
       </details>
 
+      {deleteNote && (
+        <p className="banner" role="status">
+          {deleteNote}
+        </p>
+      )}
       <div className="toolbar">
         <input type="search" placeholder="Search plate or driver" value={search} onChange={(e) => setSearch(e.target.value)} style={{ ...input, minWidth: 240 }} />
+        <span className="spacer" />
+        {picked.size > 0 && (
+          <button className="btn danger" disabled={busy} onClick={() => remove(buses.filter((b) => picked.has(b.id)))}>
+            Delete {picked.size} ticked
+          </button>
+        )}
+        {buses.length > 0 && (
+          <button className="btn" disabled={busy} onClick={() => remove(buses)}>
+            Delete all {buses.length} buses
+          </button>
+        )}
       </div>
 
       {shown.length === 0 ? (
@@ -231,6 +273,14 @@ function Buses() {
           <table className="list">
             <thead>
               <tr>
+                <th className="tick">
+                  <input
+                    type="checkbox"
+                    aria-label="Tick every bus shown"
+                    checked={shown.length > 0 && shown.every((b) => picked.has(b.id))}
+                    onChange={(e) => setPicked(e.target.checked ? new Set([...picked, ...shown.map((b) => b.id)]) : new Set())}
+                  />
+                </th>
                 <th>Plate</th>
                 <th>Seats</th>
                 <th>Parks at</th>
@@ -243,6 +293,7 @@ function Buses() {
               {shown.map((b) =>
                 editing?.id === b.id ? (
                   <tr key={b.id}>
+                    <td className="tick"></td>
                     <td>
                       <input value={editing.plate} onChange={(e) => setEditing({ ...editing, plate: e.target.value })} />
                     </td>
@@ -270,6 +321,9 @@ function Buses() {
                   </tr>
                 ) : (
                   <tr key={b.id} className={b.active ? "" : "inactive"}>
+                    <td className="tick">
+                      <input type="checkbox" aria-label={`Tick ${b.plate}`} checked={picked.has(b.id)} onChange={(e) => pick(b.id, e.target.checked)} />
+                    </td>
                     <td>
                       <strong>{b.plate}</strong>
                       {!b.active && " (off the road)"}
@@ -284,6 +338,9 @@ function Buses() {
                       </button>{" "}
                       <button className="btn small" onClick={() => toggle(b)}>
                         {b.active ? "Off the road" : "Back on the road"}
+                      </button>{" "}
+                      <button className="btn small danger" disabled={busy} onClick={() => remove([b])}>
+                        Delete
                       </button>
                     </td>
                   </tr>

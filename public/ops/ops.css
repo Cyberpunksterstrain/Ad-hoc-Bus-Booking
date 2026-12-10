@@ -288,3 +288,7 @@ body.ops:has(.wrap.full) { display: flex; flex-direction: column; height: 100dvh
 .swap > span.note { flex-basis: auto; align-self: center; }
 label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 label.check input { width: 18px; height: 18px; accent-color: var(--green); }
+
+/* ---------- Buses: tick boxes ---------- */
+.list .tick { width: 36px; padding-right: 0; }
+.list .tick input { width: 18px; height: 18px; accent-color: var(--green); cursor: pointer; }
