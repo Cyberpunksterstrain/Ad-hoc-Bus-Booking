@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Shell from "@/components/dispatch/Shell";
-import { addDrivers, listDrivers, saveDriver } from "@/lib/dispatch/data";
-import { prettyPhone, waNumber, type Driver } from "@/lib/dispatch/logic";
+import { addBuses, addDrivers, listBuses, listDrivers, listJobs, listRoutes, saveDriver, saveJob, saveRoute } from "@/lib/dispatch/data";
+import { addDays, normPlate, prettyPhone, sgToday, waNumber, type Bus, type Driver } from "@/lib/dispatch/logic";
 
 export default function DriversPage() {
   return (
@@ -14,6 +14,7 @@ export default function DriversPage() {
 }
 
 type Row = Omit<Driver, "id"> & { id?: string };
+type Vehicle = { plate: string; seats: number | null };
 const blank: Row = { name: "", phone: "", usual_bus: "", notes: "", active: true };
 
 const PHONE = /(?:\+?65[\s-]?)?([3689]\d{3})[\s-]?(\d{4})/;
@@ -27,9 +28,10 @@ function tidy(v: string): string {
 
 /** A row copied from the Excel list: No. | Seater | Vehicle No. | Previous No. | Driver Name | H/P No.,
  *  often two sets side by side. Each phone cell closes one driver; the first plate before it is the bus. */
-function readExcelRow(raw: string, ok: Row[], bad: string[]) {
+function readExcelRow(raw: string, ok: Row[], bad: string[], vehicles: Vehicle[]) {
   let plates: string[] = [];
   let name = "";
+  let lastNumber: number | null = null;
   const missingPhone = () => {
     if (name && !/^(scrap|under tp)$/i.test(name)) bad.push(`${name} (${plates[0] ?? "no bus"}): no phone number`);
   };
@@ -50,24 +52,28 @@ function readExcelRow(raw: string, ok: Row[], bad: string[]) {
         plates = [];
         name = "";
       }
+      // The current vehicle comes right after its seat count; it goes on the Buses list too.
+      if (afterSeats || !plates.length) vehicles.push({ plate: plateish[0], seats: afterSeats ? lastNumber : null });
       plates.push(plateish[0]);
     } else if (/[a-z]/i.test(cell) && !/^\(.*\)$/.test(cell) && !HEADING.test(cell)) {
       name = cell;
     }
     afterSeats = isNumber;
+    if (isNumber) lastNumber = Math.round(Number(cell)) || null;
   }
   missingPhone();
 }
 
 // "Tan Ah Huat, 9123 4567, PC1234A" -> driver. One per line; bus is optional. Rows copied from Excel work too.
-function readList(text: string): { ok: Row[]; bad: string[] } {
+function readList(text: string): { ok: Row[]; bad: string[]; vehicles: Vehicle[] } {
   const ok: Row[] = [];
   const bad: string[] = [];
+  const vehicles: Vehicle[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = tidy(raw);
     if (!line) continue;
     if (raw.includes("\t")) {
-      readExcelRow(raw, ok, bad);
+      readExcelRow(raw, ok, bad, vehicles);
       continue;
     }
     const phone = line.match(PHONE);
@@ -83,11 +89,14 @@ function readList(text: string): { ok: Row[]; bad: string[] } {
     }
     ok.push({ name, phone: phone[1] + phone[2], usual_bus: after ? after.replace(/\s+/g, "").toUpperCase() : null, notes: null, active: true });
   }
-  return { ok, bad };
+  return { ok, bad, vehicles };
 }
 
 function Drivers() {
   const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [buses, setBuses] = useState<Bus[]>([]);
+  const [swap, setSwap] = useState<{ id: string; plate: string; moveTrips: boolean } | null>(null);
+  const [swapNote, setSwapNote] = useState("");
   const [error, setError] = useState("");
   const [draft, setDraft] = useState<Row>(blank);
   const [editing, setEditing] = useState<Row | null>(null);
@@ -98,7 +107,9 @@ function Drivers() {
 
   const load = useCallback(async () => {
     try {
-      setDrivers(await listDrivers());
+      const [d, b] = await Promise.all([listDrivers(), listBuses().catch(() => [] as Bus[])]);
+      setDrivers(d);
+      setBuses(b);
       setError("");
     } catch (e) {
       setError(`Couldn't load drivers: ${(e as Error).message}`);
@@ -152,13 +163,74 @@ function Drivers() {
     setBusy(false);
   }
 
+  /** Bus breakdown or swap: give the driver another bus, and move their fixed routes and coming jobs with it. */
+  async function changeBus() {
+    if (!swap) return;
+    const d = drivers.find((x) => x.id === swap.id);
+    const plate = normPlate(swap.plate);
+    if (!d || !plate) {
+      setError("Pick or type the bus plate.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const old = normPlate(d.usual_bus);
+      await saveDriver({ ...d, usual_bus: plate });
+      const isNew = !buses.some((b) => normPlate(b.plate) === plate);
+      if (isNew) {
+        await addBuses([{ plate, seats: null, parks_postal: null, notes: null, active: true }]).catch(() => undefined);
+      }
+      let routesMoved = 0;
+      let jobsMoved = 0;
+      if (swap.moveTrips) {
+        // Only trips that were on the old bus (or had no bus), so a deliberate different bus stays.
+        const onOld = (b: string | null) => !normPlate(b) || normPlate(b) === old;
+        for (const r of await listRoutes()) {
+          if (r.driver_id !== d.id || !r.active || !onOld(r.bus) || normPlate(r.bus) === plate) continue;
+          await saveRoute({ ...r, bus: plate });
+          routesMoved++;
+        }
+        const today = sgToday();
+        for (const j of await listJobs(today, addDays(today, 60))) {
+          if (j.driver_id !== d.id || j.cancelled_at || !onOld(j.bus) || normPlate(j.bus) === plate) continue;
+          await saveJob({ ...j, bus: plate });
+          jobsMoved++;
+        }
+      }
+      setSwap(null);
+      setSwapNote(
+        [
+          `${d.name} now drives ${plate}${old ? ` (was ${old})` : ""}.`,
+          routesMoved ? `Moved ${routesMoved} fixed route${routesMoved === 1 ? "" : "s"}` : "",
+          jobsMoved ? `${routesMoved ? "and" : "Moved"} ${jobsMoved} coming job${jobsMoved === 1 ? "" : "s"} to the new bus.` : routesMoved ? "to the new bus." : "",
+          isNew ? `${plate} was added to the Buses list: put in its seats there.` : "",
+          routesMoved || jobsMoved ? "They show as CHANGED on the board: send them to the driver again." : "",
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+      await load();
+    } catch (e) {
+      setError(`Couldn't change the bus: ${(e as Error).message}`);
+    }
+    setBusy(false);
+  }
+
+  const seatsOf = (plate: string | null) => buses.find((b) => normPlate(b.plate) === normPlate(plate))?.seats ?? null;
+
   async function toggle(d: Driver) {
     await saveDriver({ ...d, active: !d.active });
     await load();
   }
 
   async function importList() {
-    const { ok, bad } = readList(paste);
+    const { ok, bad, vehicles } = readList(paste);
+    // Vehicles from the Excel rows that aren't on the Buses list yet, with their seats.
+    const knownPlates = new Set(buses.map((b) => normPlate(b.plate)));
+    const newBuses = vehicles
+      .filter((v) => !knownPlates.has(v.plate) && knownPlates.add(v.plate))
+      .map((v) => ({ plate: v.plate, seats: v.seats, parks_postal: null, notes: null, active: true }));
     // The same phone twice in the paste: keep the first.
     const seen = new Set<string>();
     const unique = ok.filter((r) => !seen.has(waNumber(r.phone)) && seen.add(waNumber(r.phone)));
@@ -175,11 +247,13 @@ function Drivers() {
     setBusy(true);
     try {
       await addDrivers(fresh);
+      await addBuses(newBuses).catch(() => undefined);
       for (const d of changed) await saveDriver(d);
       setPaste("");
       setPasteNote(
         [
           `Added ${fresh.length} driver${fresh.length === 1 ? "" : "s"}.`,
+          newBuses.length ? `Added ${newBuses.length} bus${newBuses.length === 1 ? "" : "es"} to the Buses list.` : "",
           changed.length ? `Updated the name or bus of ${changed.length} driver${changed.length === 1 ? "" : "s"} already on the list.` : "",
           bad.length ? `Not added (${bad.length}): ${bad.join(" | ")}` : "",
         ]
@@ -236,6 +310,7 @@ function Drivers() {
                 value={draft.usual_bus ?? ""}
                 onChange={(e) => setDraft({ ...draft, usual_bus: e.target.value })}
                 placeholder="PC1234A"
+                list="bus-plates"
               />
             </label>
           </div>
@@ -268,6 +343,20 @@ function Drivers() {
         </fieldset>
       </details>
 
+      <datalist id="bus-plates">
+        {buses.map((b) => (
+          <option key={b.id} value={b.plate}>
+            {b.seats ? `${b.seats}-seater` : ""}
+            {drivers.find((x) => normPlate(x.usual_bus) === normPlate(b.plate)) ? ` · ${drivers.find((x) => normPlate(x.usual_bus) === normPlate(b.plate))!.name}` : " · free"}
+          </option>
+        ))}
+      </datalist>
+      {swapNote && (
+        <p className="banner" role="status">
+          {swapNote}
+        </p>
+      )}
+
       <div className="toolbar">
         <input
           type="search"
@@ -288,6 +377,7 @@ function Drivers() {
                 <th>Name</th>
                 <th>WhatsApp</th>
                 <th>Usual bus</th>
+                <th>Seater</th>
                 <th>Notes</th>
                 <th></th>
               </tr>
@@ -306,8 +396,10 @@ function Drivers() {
                       <input
                         value={editing.usual_bus ?? ""}
                         onChange={(e) => setEditing({ ...editing, usual_bus: e.target.value })}
+                        list="bus-plates"
                       />
                     </td>
+                    <td>{seatsOf(editing.usual_bus) ?? ""}</td>
                     <td>
                       <input value={editing.notes ?? ""} onChange={(e) => setEditing({ ...editing, notes: e.target.value })} />
                     </td>
@@ -327,9 +419,15 @@ function Drivers() {
                       {!d.active && " (not driving)"}
                     </td>
                     <td>{prettyPhone(d.phone)}</td>
-                    <td>{d.usual_bus}</td>
+                    <td>
+                      <strong>{d.usual_bus}</strong>
+                    </td>
+                    <td style={{ whiteSpace: "nowrap" }}>{seatsOf(d.usual_bus) ? `${seatsOf(d.usual_bus)}-seater` : ""}</td>
                     <td>{d.notes}</td>
                     <td style={{ whiteSpace: "nowrap" }}>
+                      <button className="btn small primary" onClick={() => setSwap({ id: d.id, plate: "", moveTrips: true })}>
+                        Change bus
+                      </button>{" "}
                       <button className="btn small" onClick={() => setEditing(d)}>
                         Edit
                       </button>{" "}
@@ -339,7 +437,44 @@ function Drivers() {
                     </td>
                   </tr>
                 ),
-              )}
+              ).flatMap((row, i) => {
+                const d = shown[i];
+                if (swap?.id !== d.id) return [row];
+                return [
+                  row,
+                  <tr key={`${d.id}-swap`} className="swap-row">
+                    <td colSpan={6}>
+                      <div className="swap">
+                        <strong>Change {d.name}&apos;s bus{d.usual_bus ? ` (now ${d.usual_bus})` : ""}</strong>
+                        <label className="field">
+                          New bus
+                          <input
+                            autoFocus
+                            list="bus-plates"
+                            value={swap.plate}
+                            onChange={(e) => setSwap({ ...swap, plate: e.target.value })}
+                            placeholder="Type or pick a plate"
+                          />
+                        </label>
+                        {seatsOf(swap.plate) && <span className="note">{seatsOf(swap.plate)}-seater</span>}
+                        <label className="check">
+                          <input type="checkbox" checked={swap.moveTrips} onChange={(e) => setSwap({ ...swap, moveTrips: e.target.checked })} />
+                          Also move their fixed routes and coming jobs to this bus
+                        </label>
+                        <div className="job-actions">
+                          <button className="btn primary small" onClick={changeBus} disabled={busy || !swap.plate.trim()}>
+                            Change bus
+                          </button>
+                          <button className="btn small" onClick={() => setSwap(null)}>
+                            Cancel
+                          </button>
+                        </div>
+                        <p className="note">When the bus is fixed, use Change bus again to put the driver back on their own bus.</p>
+                      </div>
+                    </td>
+                  </tr>,
+                ];
+              })}
             </tbody>
           </table>
         </div>

@@ -277,3 +277,14 @@ body.ops:has(.wrap.full) { display: flex; flex-direction: column; height: 100dvh
 .trip-lines li { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
 .trip-lines .t { color: var(--muted); min-width: 190px; font-variant-numeric: tabular-nums; }
 .job.check { padding-top: 12px; padding-bottom: 12px; }
+
+/* ---------- Drivers: change bus ---------- */
+.banner:not(.demo):not(.error) { background: var(--green-bg, #e6f2ee); color: var(--green); border-color: #bcdcd1; }
+.swap-row td { background: #fbfaf7; }
+.swap { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; padding: 4px 0; }
+.swap > strong { flex-basis: 100%; }
+.swap .field { min-width: 200px; margin: 0; }
+.swap .note { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 0.88rem; }
+.swap > span.note { flex-basis: auto; align-self: center; }
+label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+label.check input { width: 18px; height: 18px; accent-color: var(--green); }
